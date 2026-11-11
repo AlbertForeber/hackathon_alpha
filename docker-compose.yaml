@@ -1,5 +1,6 @@
 services:
   api:
+    container_name: alpha-main-app
     build:
       context: . # определяет рабочую директорию сборки для конкретного сервера
       dockerfile: Dockerfile
@@ -22,8 +23,25 @@ services:
       timeout: 3s
       retries: 3
       start_period: 10s
+    
+    depends_on:
+      database:
+        condition: service_healthy
+
+  database:
+    container_name: alpha-postgres
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d test"]
+    volumes:
+      - postgres_data:/var/lib/postgresql/postgres_data
+      - ./init_scripts:/docker-entrypoint-initdb.d
 
 volumes:
   postgres_data:
-    
     
