@@ -12,6 +12,8 @@ dependencies = [
     "numpy>=2.5.4",
     "pgvector>=0.5.1",
     "pydantic>=2.14.3",
+    "pydantic-settings>=2.16.2",
+    "sqlalchemy>=2.1.8",
     "uvicorn[standart]>=0.54.0",
 ]
 
