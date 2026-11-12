@@ -103,6 +103,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "numpy" },
     { name = "pgvector" },
+    { name = "pydantic" },
     { name = "uvicorn" },
 ]
 
@@ -117,6 +118,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.162.2" },
     { name = "numpy", specifier = ">=2.5.4" },
     { name = "pgvector", specifier = ">=0.5.1" },
+    { name = "pydantic", specifier = ">=2.14.3" },
     { name = "uvicorn", extras = ["standart"], specifier = ">=0.54.0" },
 ]
 
