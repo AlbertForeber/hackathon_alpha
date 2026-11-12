@@ -23,6 +23,8 @@ services:
       timeout: 3s
       retries: 3
       start_period: 10s
+    environment:
+      - name=value
     
     depends_on:
       database:
