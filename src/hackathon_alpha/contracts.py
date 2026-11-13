@@ -4,6 +4,7 @@ Six Source DTOs accept the existing source VIEW rows. CourseSource defines
 the proposed contract for a course VIEW, which has not been written yet.
 Root Source DTOs ignore auxiliary VIEW diagnostics; nested payloads are checked.
 """
+
 from datetime import datetime
 from typing import Literal, Self
 from uuid import UUID
@@ -11,8 +12,13 @@ from uuid import UUID
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 SourceType = Literal[
-    "courses", "articles", "webinars", "podcasts",
-    "documents", "glossary", "calculators",
+    "courses",
+    "articles",
+    "webinars",
+    "podcasts",
+    "documents",
+    "glossary",
+    "calculators",
 ]
 
 
@@ -177,6 +183,7 @@ class ArticleSource(SourceEntity):
 
 class CourseSource(SourceEntity):
     """Agreed input for a future course VIEW; not a model of public.Courses."""
+
     source_type: Literal["courses"] = source_field("courses")
     description_additional: str | None = None
     target_raw: str | None = None
@@ -199,6 +206,7 @@ class WebinarSource(SourceEntity):
 
 class PodcastSource(SourceEntity):
     """Здесь outline - это content_blocks"""
+
     source_type: Literal["podcasts"] = source_field("podcasts")
     description_ext: str | None = None
     content_blocks: list[OutlinePoint] = Field(default_factory=list)
@@ -246,6 +254,7 @@ class Material(Identity):
     Processors normalize input-specific outline formats to OutlinePoint.
     A separate embedding stage fills embedding and embedding_model.
     """
+
     title: str = Field(min_length=1)
     description: str | None = None
     target_audience_text: str | None = None
@@ -263,7 +272,7 @@ class Material(Identity):
     outline: list[OutlinePoint] = Field(default_factory=list)
     related_materials: list[RelatedMaterial] = Field(default_factory=list)
 
-    content_text: str
+    # content_text: str
     quality_flags: dict[str, bool] = Field(default_factory=dict)
 
     embedding_text: str
