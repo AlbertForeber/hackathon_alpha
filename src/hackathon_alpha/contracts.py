@@ -18,6 +18,13 @@ SourceType = Literal[
     "documents",
     "glossary",
     "calculators",
+    "courses",
+    "articles",
+    "webinars",
+    "podcasts",
+    "documents",
+    "glossary",
+    "calculators",
 ]
 
 
@@ -457,7 +464,8 @@ class Material(Identity):
     authors: list[Author] = Field(default_factory=list)
     outline: list[OutlinePoint | CourseOutlineNode] = Field(default_factory=list)
     related_materials: list[RelatedMaterial] = Field(default_factory=list)
-    content_text: str
+
+    # content_text: str
     quality_flags: dict[str, bool] = Field(default_factory=dict)
     embedding_text: str
     embedding: list[float] | None = None
