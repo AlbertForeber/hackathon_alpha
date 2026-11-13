@@ -1,7 +1,7 @@
 import re
 
 from ..contracts import CourseOutlineNode, Label, OutlinePoint
-from ..model.embbedding_model import get_embedding_model
+from ..model.embedding_model import get_embedding_model
 from ..normalization_base import clean_text
 
 PUNCT = re.compile(r"[,:;.!?…—](?=\s|$)")
@@ -104,7 +104,7 @@ def fit_embedding_texts(
 ) -> list[tuple[str, bool]]:
 
     tokenizer = get_embedding_model().embedding_model
-
+    # я сделал отдельный доступ к токенизатору через поле класса
     if not texts:
         return []
 
