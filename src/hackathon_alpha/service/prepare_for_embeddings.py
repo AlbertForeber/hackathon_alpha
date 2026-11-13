@@ -5,7 +5,7 @@ from ..model.embedding_model import get_embedding_model
 from ..normalization_base import clean_text
 
 PUNCT = re.compile(r"[,:;.!?…—](?=\s|$)")
-MAX_TOKENS = 32768  # брать бы из докера
+MAX_TOKENS = 1024  # брать бы из докера
 
 ALFA_RE = re.compile(r"alfa|альфа", re.IGNORECASE)
 PROMO_LABELS = {"new", "популярное", "актуальное"}
@@ -100,10 +100,12 @@ def build_material_embedding_text(
 
 def fit_embedding_texts(
     texts: list[str],
+    tokenizer,
     max_tokens: int = MAX_TOKENS,
+    
 ) -> list[tuple[str, bool]]:
 
-    tokenizer = get_embedding_model().embedding_model
+    # tokenizer = get_embedding_model().embedding_model
     # я сделал отдельный доступ к токенизатору через поле класса
     if not texts:
         return []

@@ -16,6 +16,7 @@ from ..contracts import (
     OutlinePoint,
     PodcastSource,
     WebinarSource,
+    ContentBlock
 )
 from ..normalization_base import build_non_duplicate_text, clean_text
 from .prepare_for_embeddings import (
@@ -105,7 +106,7 @@ def article_to_dictionary(article: ArticleSource) -> dict:
     return obj
 
 
-def transform_articles_to_material(articles: list[ArticleSource]) -> list[Material]:
+def transform_articles_to_material(articles: list[ArticleSource], tokenizer) -> list[Material]:
     drafts = []
     texts = []
 
@@ -114,7 +115,7 @@ def transform_articles_to_material(articles: list[ArticleSource]) -> list[Materi
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
-    fitted = fit_embedding_texts(texts)
+    fitted = fit_embedding_texts(texts, tokenizer)
 
     for draft, (text, shortened) in zip(drafts, fitted, strict=True):
         draft["embedding_text"] = text
@@ -128,6 +129,8 @@ def transform_articles_to_material(articles: list[ArticleSource]) -> list[Materi
     materials = [Material(**draft) for draft in drafts]
     return materials
 
+def preprocess_article_content_blocks(blocks: list[ContentBlock]):
+    pass
 
 ### WEBINAR--------------------------------------------------------
 def webinar_to_dictionary(webinar: WebinarSource) -> dict:
@@ -191,7 +194,7 @@ def webinar_to_dictionary(webinar: WebinarSource) -> dict:
     return obj
 
 
-def transform_webinars_to_material(webinars: list[WebinarSource]) -> list[Material]:
+def transform_webinars_to_material(webinars: list[WebinarSource], tokenizer) -> list[Material]:
     drafts = []
     texts = []
 
@@ -200,7 +203,7 @@ def transform_webinars_to_material(webinars: list[WebinarSource]) -> list[Materi
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
-    fitted = fit_embedding_texts(texts)
+    fitted = fit_embedding_texts(texts, tokenizer)
 
     for draft, (text, shortened) in zip(drafts, fitted, strict=True):
         draft["embedding_text"] = text
@@ -286,7 +289,7 @@ def podcast_to_dictionary(podcast: PodcastSource) -> dict:
     return obj
 
 
-def transform_podcasts_to_material(podcasts: list[PodcastSource]) -> list[Material]:
+def transform_podcasts_to_material(podcasts: list[PodcastSource], tokenizer) -> list[Material]:
     drafts = []
     texts = []
 
@@ -295,7 +298,7 @@ def transform_podcasts_to_material(podcasts: list[PodcastSource]) -> list[Materi
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
-    fitted = fit_embedding_texts(texts)
+    fitted = fit_embedding_texts(texts, tokenizer)
 
     for draft, (text, shortened) in zip(drafts, fitted, strict=True):
         draft["embedding_text"] = text
@@ -379,7 +382,7 @@ def document_to_dictionary(doc: DocumentSource) -> dict:
     return obj
 
 
-def transform_documents_to_material(documents: list[DocumentSource]) -> list[Material]:
+def transform_documents_to_material(documents: list[DocumentSource], tokenizer) -> list[Material]:
     drafts = []
     texts = []
 
@@ -388,7 +391,7 @@ def transform_documents_to_material(documents: list[DocumentSource]) -> list[Mat
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
-    fitted = fit_embedding_texts(texts)
+    fitted = fit_embedding_texts(texts, tokenizer)
 
     for draft, (text, shortened) in zip(drafts, fitted, strict=True):
         draft["embedding_text"] = text
@@ -465,7 +468,7 @@ def course_to_dictionary(course: CourseSource) -> dict:
     return obj
 
 
-def transform_course_to_material(courses: list[CourseSource]) -> list[Material]:
+def transform_course_to_material(courses: list[CourseSource], tokenizer) -> list[Material]:
     drafts = []
     texts = []
 
@@ -474,7 +477,7 @@ def transform_course_to_material(courses: list[CourseSource]) -> list[Material]:
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
-    fitted = fit_embedding_texts(texts)
+    fitted = fit_embedding_texts(texts, tokenizer)
 
     for draft, (text, shortened) in zip(drafts, fitted, strict=True):
         draft["embedding_text"] = text
@@ -567,7 +570,7 @@ def glossary_to_dictionary(glossary: GlossarySource) -> dict:
     return obj
 
 
-def transform_glossary_to_material(glossaries: list[GlossarySource]) -> list[Material]:
+def transform_glossary_to_material(glossaries: list[GlossarySource], tokenizer) -> list[Material]:
     drafts = []
     texts = []
 
@@ -576,7 +579,7 @@ def transform_glossary_to_material(glossaries: list[GlossarySource]) -> list[Mat
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
-    fitted = fit_embedding_texts(texts)
+    fitted = fit_embedding_texts(texts, tokenizer)
 
     for draft, (text, shortened) in zip(drafts, fitted, strict=True):
         draft["embedding_text"] = text
@@ -663,7 +666,7 @@ def calculator_to_dictionary(calculator: CalculatorSource) -> dict:
     return obj
 
 
-def transform_calculator_to_material(calculators: list[CalculatorSource]) -> list[Material]:
+def transform_calculator_to_material(calculators: list[CalculatorSource], tokenizer) -> list[Material]:
     drafts = []
     texts = []
 
@@ -672,7 +675,7 @@ def transform_calculator_to_material(calculators: list[CalculatorSource]) -> lis
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
-    fitted = fit_embedding_texts(texts)
+    fitted = fit_embedding_texts(texts, tokenizer)
 
     for draft, (text, shortened) in zip(drafts, fitted, strict=True):
         draft["embedding_text"] = text
