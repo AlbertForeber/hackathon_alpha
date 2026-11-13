@@ -2,8 +2,8 @@
 -- Facts about catalogue visibility and access conditions, not user entitlements.
 
 
-CREATE OR REPLACE VIEW reco.material_access
-WITH (security_invoker = true) AS
+CREATE OR REPLACE VIEW reco.material_access AS
+
 WITH base (
     source_code, source_id, entity_type_id, source_status_id,
     source_is_deleted, is_closed, source_access_type_id,

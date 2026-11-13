@@ -459,16 +459,36 @@ class Material(Identity):
     industry_labels: list[Label] = Field(default_factory=list)
     audience_labels: list[Label] = Field(default_factory=list)
     duration_minutes: int | None = Field(default=None, ge=0)
-    access_details: dict[str, JsonValue] | None = None
     url: str | None = None
     authors: list[Author] = Field(default_factory=list)
     outline: list[OutlinePoint | CourseOutlineNode] = Field(default_factory=list)
     related_materials: list[RelatedMaterial] = Field(default_factory=list)
-
-    # content_text: str
     quality_flags: dict[str, bool] = Field(default_factory=dict)
     embedding_text: str
     embedding: list[float] | None = None
     embedding_model: str | None = None
     preparation_version: str
     text_hash: str
+
+
+class MaterialFragment(DTO):
+    fragment_id: int = Field(ge=1)
+    material_id: str
+    fragment_order: int = Field(ge=0)
+    text: str
+    embedding: list[float] | None = None
+    embedding_model: str | None = None
+    preparation_version: str
+    text_hash: str
+    source_refs: list[SourceRef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_text(self) -> Self:
+        if self.text.strip() == "":
+            raise ValueError("text should not be empty")
+
+    @model_validator(mode="after")
+    def check_material_id(self) -> Self:
+        if self.material_id != f"{self.source_type}:{self.source_id}":
+            raise ValueError("material_id must equal source_type:source_id")
+        return self
