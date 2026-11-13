@@ -1,10 +1,31 @@
 import re
 
-from ..contracts import Label
+from ..contracts import CourseOutlineNode, Label, OutlinePoint
 from ..model.embbedding_model import get_embedding_model
+from ..normalization_base import clean_text
 
 PUNCT = re.compile(r"[,:;.!?…—](?=\s|$)")
 MAX_TOKENS = 32768  # брать бы из докера
+
+ALFA_RE = re.compile(r"alfa|альфа", re.IGNORECASE)
+PROMO_LABELS = {"new", "популярное", "актуальное"}
+
+
+def process_outline_points(points: list[OutlinePoint | CourseOutlineNode]):
+    outline = []
+    for point in points:
+        part = []
+        if point.title:
+            part.append(f"Название пункта: {clean_text(point.title)}.")
+
+        if getattr(point, "is_main", False):
+            part.append("Основной пункт!")
+
+        if point.text:
+            part.append(f"Текст: {clean_text(point.text)}")
+
+        outline.append(" ".join(part))
+    return "\n".join(outline)
 
 
 def _rollback_to_punctuation(text: str, end: int) -> str:
@@ -18,14 +39,22 @@ def _rollback_to_punctuation(text: str, end: int) -> str:
     return text[:last_end].rstrip()
 
 
-def extract_title(items: list[Label]):
+def extract_title(items: list[Label], is_industry_label=False):
     if not items:
         return []
 
     titles = []
 
-    for item in items:
-        titles.append(item.title)
+    if not is_industry_label:
+        for item in items:
+            if item.title:
+                titles.append(item.title)
+    else:
+        for item in items:
+            if not item.title or item.title.casefold() in PROMO_LABELS:
+                continue
+
+            titles.append("Альфа-Банк" if ALFA_RE.search(item.title) else item.title)
     return titles
 
 
@@ -36,11 +65,23 @@ def build_material_embedding_text(
     outline: str | None,
     subject_title: str | None,
     audience_labels: str | None,
+    source_type: str,
+    target_text: str | None,
+    target_audience_text: str | None,
 ):
     """Сбор первичного, необрезанного (если нужно) emb_text"""
     parts = []
     if title:
         parts.append(f"Название: {title}.")
+    if source_type:
+        parts.append(f"Тип обьекта: {source_type}.")
+
+    if target_text:
+        parts.append(f"Результаты обучения: {target_text}")
+
+    if target_audience_text:
+        parts.append(f"Целевая аудитория: {target_audience_text}")
+
     if description:
         parts.append(f"Описание: {description}.")
     if subject_title:

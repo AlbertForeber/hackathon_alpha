@@ -6,15 +6,28 @@ Transforming entities to material
 
 from hashlib import sha256
 
-from ..contracts import ArticleSource, Material
+from ..contracts import (
+    ArticleSource,
+    CalculatorSource,
+    CourseSource,
+    DocumentSource,
+    GlossarySource,
+    Material,
+    OutlinePoint,
+    PodcastSource,
+    WebinarSource,
+)
 from ..normalization_base import build_non_duplicate_text, clean_text
 from .prepare_for_embeddings import (
     build_material_embedding_text,
     extract_title,
     fit_embedding_texts,
+    process_outline_points,
 )
 
 PREPARATION_VERSION = "qwen-q5-1-version"  # TODO сделать из докера
+
+### Article-------------------------------------------
 
 
 def article_to_dictionary(article: ArticleSource) -> dict:
@@ -37,10 +50,11 @@ def article_to_dictionary(article: ArticleSource) -> dict:
     )
 
     # теги и топики
+    industry_lables = extract_title(article.industry_labels, is_industry_label=True)
     topics = extract_title(article.topics)
     tags = extract_title(article.tags)
     topics_and_tags, tags_topics_duplicates = build_non_duplicate_text(
-        topics + tags,
+        topics + tags + industry_lables,
         isDescription=False,
     )
     clean_outline = "\n".join(clean_text(heading) for heading in article.outline if heading)
@@ -54,6 +68,9 @@ def article_to_dictionary(article: ArticleSource) -> dict:
         outline=clean_outline,
         subject_title=article.subject_title,
         audience_labels=audience_labels,
+        source_type=article.source_type,
+        target_audience_text=clean_text(article.target_audience_text) or None,
+        target_text=clean_text(article.target_text) or None,
     )
 
     flags = dict(article.quality_flags)  # создаем копию
@@ -77,7 +94,11 @@ def article_to_dictionary(article: ArticleSource) -> dict:
     obj["url"] = article.url
     obj["related_materials"] = article.related_materials
     obj["authors"] = article.authors
-    obj["outline"] = article.outline
+    obj["outline"] = [
+        OutlinePoint(title=heading, sort_order=index)
+        for index, heading in enumerate(article.outline)
+    ]
+
     obj["embedding_text"] = embedding_text
     obj["quality_flags"] = flags
 
@@ -90,6 +111,564 @@ def transform_articles_to_material(articles: list[ArticleSource]) -> list[Materi
 
     for article in articles:
         draft = article_to_dictionary(article)
+        drafts.append(draft)
+        texts.append(draft["embedding_text"])
+
+    fitted = fit_embedding_texts(texts)
+
+    for draft, (text, shortened) in zip(drafts, fitted, strict=True):
+        draft["embedding_text"] = text
+        draft["text_hash"] = sha256(text.encode("utf-8")).hexdigest()
+        draft["preparation_version"] = PREPARATION_VERSION
+
+        flags = dict(draft.get("quality_flags", {}))
+        flags["embedding_text_shortened"] = shortened
+        draft["quality_flags"] = flags
+
+    materials = [Material(**draft) for draft in drafts]
+    return materials
+
+
+### WEBINAR--------------------------------------------------------
+def webinar_to_dictionary(webinar: WebinarSource) -> dict:
+
+    description, desc_duplicates = build_non_duplicate_text(
+        list([webinar.description, webinar.description_ext, webinar.description_tag]), True
+    )
+
+    title, title_duplicates = build_non_duplicate_text(
+        list([webinar.title, webinar.title_tag, webinar.navigation_title]),
+        False,
+    )
+
+    industry_lables = extract_title(webinar.industry_labels, is_industry_label=True)
+    topics = extract_title(webinar.topics)
+    tags = extract_title(webinar.tags)
+    topics_and_tags, tags_topics_duplicates = build_non_duplicate_text(
+        topics + tags + industry_lables,
+        isDescription=False,
+    )
+    audience_labels = ", ".join(extract_title(webinar.audience_labels))
+    clean_outline = process_outline_points(webinar.outline)
+
+    embedding_text = build_material_embedding_text(
+        title=title,
+        description=description,
+        source_type=webinar.source_type,
+        topics_and_tags=topics_and_tags,
+        outline=clean_outline,
+        subject_title=None,
+        audience_labels=audience_labels,
+        target_audience_text=clean_text(webinar.target_audience_text) or None,
+        target_text=clean_text(webinar.target_text) or None,
+    )
+
+    flags = dict(webinar.quality_flags)
+    flags["duplicates_description"] = desc_duplicates
+    flags["duplicates_title"] = title_duplicates
+    flags["tags_topics_duplicates"] = tags_topics_duplicates
+
+    obj = {}
+    obj["material_id"] = webinar.material_id
+    obj["source_type"] = webinar.source_type
+    obj["source_id"] = webinar.source_id
+    obj["title"] = webinar.title
+    obj["description"] = webinar.description
+    obj["target_audience_text"] = clean_text(webinar.target_audience_text)
+    obj["target_text"] = clean_text(webinar.target_text)
+    obj["topics"] = webinar.topics
+    obj["tags"] = webinar.tags
+    obj["industry_labels"] = webinar.industry_labels
+    obj["audience_labels"] = webinar.audience_labels
+    obj["duration_minutes"] = webinar.duration_minutes
+    obj["url"] = webinar.url
+    obj["related_materials"] = webinar.related_materials
+    obj["authors"] = webinar.authors
+    obj["outline"] = webinar.outline
+    obj["embedding_text"] = embedding_text
+    obj["quality_flags"] = flags
+
+    return obj
+
+
+def transform_webinars_to_material(webinars: list[WebinarSource]) -> list[Material]:
+    drafts = []
+    texts = []
+
+    for web in webinars:
+        draft = webinar_to_dictionary(web)
+        drafts.append(draft)
+        texts.append(draft["embedding_text"])
+
+    fitted = fit_embedding_texts(texts)
+
+    for draft, (text, shortened) in zip(drafts, fitted, strict=True):
+        draft["embedding_text"] = text
+        draft["text_hash"] = sha256(text.encode("utf-8")).hexdigest()
+        draft["preparation_version"] = PREPARATION_VERSION
+
+        flags = dict(draft.get("quality_flags", {}))
+        flags["embedding_text_shortened"] = shortened
+        draft["quality_flags"] = flags
+
+    materials = [Material(**draft) for draft in drafts]
+    return materials
+
+
+### PODCAST --------------------------------------------
+def podcast_to_dictionary(podcast: PodcastSource) -> dict:
+    description, desc_duplicates = build_non_duplicate_text(
+        list([podcast.description, podcast.description_tag, podcast.description_ext]), True
+    )
+
+    # название
+    title, title_duplicates = build_non_duplicate_text(
+        list(
+            [
+                podcast.title,
+                podcast.title_tag,
+                podcast.navigation_title,
+            ]
+        ),
+        False,
+    )
+
+    # теги и топики
+    industry_lables = extract_title(podcast.industry_labels, is_industry_label=True)
+    topics = extract_title(podcast.topics)
+    tags = extract_title(podcast.tags)
+    topics_and_tags, tags_topics_duplicates = build_non_duplicate_text(
+        topics + tags + industry_lables,
+        isDescription=False,
+    )
+    clean_outline = process_outline_points(podcast.content_blocks)
+    # С опытом и без опыта
+    audience_labels = ", ".join(extract_title(podcast.audience_labels))
+
+    embedding_text = build_material_embedding_text(
+        title=title,
+        description=description,
+        topics_and_tags=topics_and_tags,
+        outline=clean_outline,
+        subject_title=None,
+        audience_labels=audience_labels,
+        source_type=podcast.source_type,
+        target_audience_text=clean_text(podcast.target_audience_text) or None,
+        target_text=clean_text(podcast.target_text) or None,
+    )
+
+    flags = dict(podcast.quality_flags)  # создаем копию
+    flags["duplicates_description"] = desc_duplicates
+    flags["duplicates_title"] = title_duplicates
+    flags["tags_topics_duplicates"] = tags_topics_duplicates
+
+    obj = {}
+    obj["material_id"] = podcast.material_id
+    obj["source_type"] = podcast.source_type
+    obj["source_id"] = podcast.source_id
+    obj["title"] = podcast.title
+    obj["description"] = podcast.description
+    obj["target_audience_text"] = clean_text(podcast.target_audience_text)
+    obj["target_text"] = clean_text(podcast.target_text)
+    obj["topics"] = podcast.topics
+    obj["tags"] = podcast.tags
+    obj["industry_labels"] = podcast.industry_labels
+    obj["audience_labels"] = podcast.audience_labels
+    obj["duration_minutes"] = podcast.duration_minutes
+    obj["url"] = podcast.url
+    obj["related_materials"] = podcast.related_materials
+    obj["authors"] = podcast.authors
+    obj["outline"] = podcast.content_blocks
+
+    obj["embedding_text"] = embedding_text
+    obj["quality_flags"] = flags
+
+    return obj
+
+
+def transform_podcasts_to_material(podcasts: list[PodcastSource]) -> list[Material]:
+    drafts = []
+    texts = []
+
+    for podcast in podcasts:
+        draft = podcast_to_dictionary(podcast)
+        drafts.append(draft)
+        texts.append(draft["embedding_text"])
+
+    fitted = fit_embedding_texts(texts)
+
+    for draft, (text, shortened) in zip(drafts, fitted, strict=True):
+        draft["embedding_text"] = text
+        draft["text_hash"] = sha256(text.encode("utf-8")).hexdigest()
+        draft["preparation_version"] = PREPARATION_VERSION
+
+        flags = dict(draft.get("quality_flags", {}))
+        flags["embedding_text_shortened"] = shortened
+        draft["quality_flags"] = flags
+
+    materials = [Material(**draft) for draft in drafts]
+    return materials
+
+
+### DOCUMENT-----------------------
+def document_to_dictionary(doc: DocumentSource) -> dict:
+
+    description, desc_duplicates = build_non_duplicate_text(
+        list(
+            [
+                doc.description,
+                doc.description_tag,
+            ]
+        ),
+        True,
+    )
+
+    title, title_duplicates = build_non_duplicate_text(
+        list([doc.title, doc.title_tag, doc.navigation_title, doc.document_type_title]),
+        False,
+    )
+
+    industry_lables = extract_title(doc.industry_labels, is_industry_label=True)
+    topics = extract_title(doc.topics)
+    tags = extract_title(doc.tags)
+    topics_and_tags, tags_topics_duplicates = build_non_duplicate_text(
+        topics + tags + industry_lables,
+        isDescription=False,
+    )
+    audience_labels = ", ".join(extract_title(doc.audience_labels))
+    clean_outline = None
+
+    embedding_text = build_material_embedding_text(
+        title=title,
+        description=description,
+        topics_and_tags=topics_and_tags,
+        outline=clean_outline,
+        subject_title=doc.document_type_title,
+        audience_labels=audience_labels,
+        source_type=doc.source_type,
+        target_audience_text=clean_text(doc.target_audience_text) or None,
+        target_text=clean_text(doc.target_text) or None,
+    )
+
+    flags = dict(doc.quality_flags)  # создаем копию
+    flags["duplicates_description"] = desc_duplicates
+    flags["duplicates_title"] = title_duplicates
+    flags["tags_topics_duplicates"] = tags_topics_duplicates
+
+    obj = {}
+    obj["material_id"] = doc.material_id
+    obj["source_type"] = doc.source_type
+    obj["source_id"] = doc.source_id
+    obj["title"] = doc.title
+    obj["description"] = doc.description
+    obj["target_audience_text"] = clean_text(doc.target_audience_text)
+    obj["target_text"] = clean_text(doc.target_text)
+    obj["topics"] = doc.topics
+    obj["tags"] = doc.tags
+    obj["industry_labels"] = doc.industry_labels
+    obj["audience_labels"] = doc.audience_labels
+    obj["duration_minutes"] = doc.duration_minutes
+    obj["url"] = doc.url
+    obj["related_materials"] = doc.related_materials
+    obj["authors"] = doc.authors
+    obj["outline"] = []  # содержание фрагментов это идет отдельно, это не содержание самого
+
+    obj["embedding_text"] = embedding_text
+    obj["quality_flags"] = flags
+
+    return obj
+
+
+def transform_documents_to_material(documents: list[DocumentSource]) -> list[Material]:
+    drafts = []
+    texts = []
+
+    for doc in documents:
+        draft = document_to_dictionary(doc)
+        drafts.append(draft)
+        texts.append(draft["embedding_text"])
+
+    fitted = fit_embedding_texts(texts)
+
+    for draft, (text, shortened) in zip(drafts, fitted, strict=True):
+        draft["embedding_text"] = text
+        draft["text_hash"] = sha256(text.encode("utf-8")).hexdigest()
+        draft["preparation_version"] = PREPARATION_VERSION
+
+        flags = dict(draft.get("quality_flags", {}))
+        flags["embedding_text_shortened"] = shortened
+        draft["quality_flags"] = flags
+
+    materials = [Material(**draft) for draft in drafts]
+    return materials
+
+
+### COURSE --------------------
+def course_to_dictionary(course: CourseSource) -> dict:
+
+    description, desc_duplicates = build_non_duplicate_text(
+        list([course.description, course.description_additional, course.description_tag]), True
+    )
+
+    title, title_duplicates = build_non_duplicate_text(
+        list([course.title, course.title_tag, course.navigation_title]),
+        False,
+    )
+
+    industry_lables = extract_title(course.industry_labels, is_industry_label=True)
+    topics = extract_title(course.topics)
+    tags = extract_title(course.tags)
+    topics_and_tags, tags_topics_duplicates = build_non_duplicate_text(
+        topics + tags + industry_lables,
+        isDescription=False,
+    )
+    audience_labels = ", ".join(extract_title(course.audience_labels))
+    clean_outline = None  # уроки считаются как фрагменты, а не как часть для эмбеддинга материала
+
+    embedding_text = build_material_embedding_text(
+        title=title,
+        description=description,
+        source_type=course.source_type,
+        topics_and_tags=topics_and_tags,
+        outline=clean_outline,
+        subject_title=None,
+        audience_labels=audience_labels,
+        target_audience_text=clean_text(course.target_audience_text) or None,
+        target_text=clean_text(course.target_text) or None,
+    )
+
+    flags = dict(course.quality_flags)
+    flags["duplicates_description"] = desc_duplicates
+    flags["duplicates_title"] = title_duplicates
+    flags["tags_topics_duplicates"] = tags_topics_duplicates
+
+    obj = {}
+    obj["material_id"] = course.material_id
+    obj["source_type"] = course.source_type
+    obj["source_id"] = course.source_id
+    obj["title"] = course.title
+    obj["description"] = course.description
+    obj["target_audience_text"] = clean_text(course.target_audience_text)
+    obj["target_text"] = clean_text(course.target_text)
+    obj["topics"] = course.topics
+    obj["tags"] = course.tags
+    obj["industry_labels"] = course.industry_labels
+    obj["audience_labels"] = course.audience_labels
+    obj["duration_minutes"] = course.duration_minutes
+    obj["url"] = course.url
+    obj["related_materials"] = course.related_materials
+    obj["authors"] = course.authors
+    obj["outline"] = course.outline
+    obj["embedding_text"] = embedding_text
+    obj["quality_flags"] = flags
+
+    return obj
+
+
+def transform_course_to_material(courses: list[CourseSource]) -> list[Material]:
+    drafts = []
+    texts = []
+
+    for course in courses:
+        draft = course_to_dictionary(course)
+        drafts.append(draft)
+        texts.append(draft["embedding_text"])
+
+    fitted = fit_embedding_texts(texts)
+
+    for draft, (text, shortened) in zip(drafts, fitted, strict=True):
+        draft["embedding_text"] = text
+        draft["text_hash"] = sha256(text.encode("utf-8")).hexdigest()
+        draft["preparation_version"] = PREPARATION_VERSION
+
+        flags = dict(draft.get("quality_flags", {}))
+        flags["embedding_text_shortened"] = shortened
+        draft["quality_flags"] = flags
+
+    materials = [Material(**draft) for draft in drafts]
+    return materials
+
+
+### Glossary-------------
+def glossary_to_dictionary(glossary: GlossarySource) -> dict:
+
+    description, desc_duplicates = build_non_duplicate_text(
+        list(
+            [
+                glossary.description,
+                glossary.description_tag,
+            ]
+        ),
+        True,
+    )
+
+    # название
+    title, title_duplicates = build_non_duplicate_text(
+        list(
+            [
+                glossary.title,
+                glossary.title_tag,
+                glossary.navigation_title,
+            ]
+        ),
+        False,
+    )
+
+    # теги и топики
+    industry_lables = extract_title(glossary.industry_labels, is_industry_label=True)
+    topics = extract_title(glossary.topics)
+    tags = extract_title(glossary.tags)
+    topics_and_tags, tags_topics_duplicates = build_non_duplicate_text(
+        topics + tags + industry_lables,
+        isDescription=False,
+    )
+    clean_outline = None
+    # С опытом и без опыта
+    audience_labels = ", ".join(extract_title(glossary.audience_labels))
+
+    embedding_text = build_material_embedding_text(
+        title=title,
+        description=description,
+        topics_and_tags=topics_and_tags,
+        outline=clean_outline,
+        subject_title=None,
+        audience_labels=audience_labels,
+        source_type=glossary.source_type,
+        target_audience_text=clean_text(glossary.target_audience_text) or None,
+        target_text=clean_text(glossary.target_text) or None,
+    )
+
+    flags = dict(glossary.quality_flags)  # создаем копию
+    flags["duplicates_description"] = desc_duplicates
+    flags["duplicates_title"] = title_duplicates
+    flags["tags_topics_duplicates"] = tags_topics_duplicates
+
+    obj = {}
+    obj["material_id"] = glossary.material_id
+    obj["source_type"] = glossary.source_type
+    obj["source_id"] = glossary.source_id
+    obj["title"] = glossary.title
+    obj["description"] = glossary.description
+    obj["target_audience_text"] = clean_text(glossary.target_audience_text)
+    obj["target_text"] = clean_text(glossary.target_text)
+    obj["topics"] = glossary.topics
+    obj["tags"] = glossary.tags
+    obj["industry_labels"] = glossary.industry_labels
+    obj["audience_labels"] = glossary.audience_labels
+    obj["duration_minutes"] = glossary.duration_minutes
+    obj["url"] = glossary.url
+    obj["related_materials"] = glossary.related_materials
+    obj["authors"] = glossary.authors
+    obj["outline"] = []
+
+    obj["embedding_text"] = embedding_text
+    obj["quality_flags"] = flags
+
+    return obj
+
+
+def transform_glossary_to_material(glossaries: list[GlossarySource]) -> list[Material]:
+    drafts = []
+    texts = []
+
+    for gloss in glossaries:
+        draft = glossary_to_dictionary(gloss)
+        drafts.append(draft)
+        texts.append(draft["embedding_text"])
+
+    fitted = fit_embedding_texts(texts)
+
+    for draft, (text, shortened) in zip(drafts, fitted, strict=True):
+        draft["embedding_text"] = text
+        draft["text_hash"] = sha256(text.encode("utf-8")).hexdigest()
+        draft["preparation_version"] = PREPARATION_VERSION
+
+        flags = dict(draft.get("quality_flags", {}))
+        flags["embedding_text_shortened"] = shortened
+        draft["quality_flags"] = flags
+
+    materials = [Material(**draft) for draft in drafts]
+    return materials
+
+
+### Calculator-------------------
+def calculator_to_dictionary(calculator: CalculatorSource) -> dict:
+
+    description, desc_duplicates = build_non_duplicate_text(
+        list([calculator.description, calculator.description_tag]), True
+    )
+
+    # название
+    title, title_duplicates = build_non_duplicate_text(
+        list(
+            [
+                calculator.title,
+                calculator.title_tag,
+                calculator.navigation_title,
+            ]
+        ),
+        False,
+    )
+
+    # теги и топики
+    industry_lables = extract_title(calculator.industry_labels, is_industry_label=True)
+    topics = extract_title(calculator.topics)
+    tags = extract_title(calculator.tags)
+    topics_and_tags, tags_topics_duplicates = build_non_duplicate_text(
+        topics + tags + industry_lables,
+        isDescription=False,
+    )
+    clean_outline = None
+    # С опытом и без опыта
+    audience_labels = ", ".join(extract_title(calculator.audience_labels))
+
+    embedding_text = build_material_embedding_text(
+        title=title,
+        description=description,
+        topics_and_tags=topics_and_tags,
+        outline=clean_outline,
+        subject_title=None,
+        audience_labels=audience_labels,
+        source_type=calculator.source_type,
+        target_audience_text=clean_text(calculator.target_audience_text) or None,
+        target_text=clean_text(calculator.target_text) or None,
+    )
+
+    flags = dict(calculator.quality_flags)  # создаем копию
+    flags["duplicates_description"] = desc_duplicates
+    flags["duplicates_title"] = title_duplicates
+    flags["tags_topics_duplicates"] = tags_topics_duplicates
+
+    obj = {}
+    obj["material_id"] = calculator.material_id
+    obj["source_type"] = calculator.source_type
+    obj["source_id"] = calculator.source_id
+    obj["title"] = calculator.title
+    obj["description"] = calculator.description
+    obj["target_audience_text"] = clean_text(calculator.target_audience_text)
+    obj["target_text"] = clean_text(calculator.target_text)
+    obj["topics"] = calculator.topics
+    obj["tags"] = calculator.tags
+    obj["industry_labels"] = calculator.industry_labels
+    obj["audience_labels"] = calculator.audience_labels
+    obj["duration_minutes"] = calculator.duration_minutes
+    obj["url"] = calculator.url
+    obj["related_materials"] = calculator.related_materials
+    obj["authors"] = calculator.authors
+    obj["outline"] = []
+
+    obj["embedding_text"] = embedding_text
+    obj["quality_flags"] = flags
+
+    return obj
+
+
+def transform_calculator_to_material(calculators: list[CalculatorSource]) -> list[Material]:
+    drafts = []
+    texts = []
+
+    for calc in calculators:
+        draft = calculator_to_dictionary(calc)
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 

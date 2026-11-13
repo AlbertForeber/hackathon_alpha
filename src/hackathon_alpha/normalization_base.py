@@ -68,6 +68,19 @@ DATA_URI_RE = re.compile(r"data:[^;\s]+;base64,[a-z0-9+/=]+", re.IGNORECASE)
 LONG_TOKEN_RE = re.compile(r"\S{200,}")
 
 
+SENSITIVE_RE = re.compile(
+    r"\d|\b(?:не|ни|нет|без|нельзя)\b",
+    re.IGNORECASE,
+)
+
+
+def exact_text_key(text: str) -> str:
+    """Очищаем текст, выравниваем регистр и пробелы.
+    Числа, знаки пунктуации и порядок слов сохраняем.
+    """
+    return " ".join(clean_text(text).casefold().split())
+
+
 def is_missing_value(value):
     """Поддерживает None и обычный float('nan') без pandas."""
     return value is None or (isinstance(value, float) and math.isnan(value))
@@ -147,13 +160,33 @@ def duplicate_match(candidate, reference, token_set_threshold=97, token_sort_thr
     Проверяет, дублирует ли candidate из второго текста reference
     из первого, приоритетного текста.
     """
-    candidate_normalized = normalize_for_comparison(candidate)
-    reference_normalized = normalize_for_comparison(reference)
 
     scores = {
         "token_set_ratio": 0.0,
         "token_sort_ratio": 0.0,
     }
+
+    candidate_key = exact_text_key(candidate)
+    reference_key = exact_text_key(reference)
+
+    if not candidate_key or not reference_key:
+        return False, scores
+
+    # Шаг 1. Совпадение после очистки, выравнивания
+    # регистра и пробелов — удаляем независимо от длины.
+    if candidate_key == reference_key:
+        return True, {
+            "token_set_ratio": 100.0,
+            "token_sort_ratio": 100.0,
+        }
+
+    # Шаг 2. Если строки различаются и содержат числа
+    # или перечисленные отрицания — fuzzy не применяем.
+    if SENSITIVE_RE.search(candidate_key) or SENSITIVE_RE.search(reference_key):
+        return False, scores
+
+    candidate_normalized = normalize_for_comparison(candidate_key)
+    reference_normalized = normalize_for_comparison(reference_key)
 
     if not candidate_normalized or not reference_normalized:
         return False, scores
@@ -171,9 +204,9 @@ def duplicate_match(candidate, reference, token_set_threshold=97, token_sort_thr
     if min(len(candidate_tokens), len(reference_tokens)) < 4:
         return False, scores
 
-    # Если нижний фрагмент заметно длиннее, он может содержать
-    # новую информацию, поэтому целиком его не удаляем.
-    if len(candidate_normalized) > len(reference_normalized) * 1.25:
+    # Шаг 4. Короткие различающиеся фразы сохраняем:
+    # для них fuzzy слишком легко даёт ложные совпадения.
+    if min(len(candidate_tokens), len(reference_tokens)) < 4:
         return False, scores
 
     set_score = fuzz.token_set_ratio(candidate_normalized, reference_normalized)
@@ -250,13 +283,6 @@ def extract_json_text(value: dict | str, fields):
     return clean_text(value)
 
 
-# def value_from_material(row, field_name):
-#     value = getattr(row, field_name, None)
-#     if not is_missing_value(value):
-#         return value
-#     return None
-
-
 def build_non_duplicate_text(info: list, isDescription: bool) -> tuple[str, bool]:
     """Функция для удаления дубликатов и создания единого представления
     - например для title, description
@@ -277,7 +303,7 @@ def build_non_duplicate_text(info: list, isDescription: bool) -> tuple[str, bool
         if not part:
             continue
 
-        comparison_key = normalize_for_comparison(part)
+        comparison_key = exact_text_key(part)
         # возвращает текст и храним его как ключ, чтобы не было дубликатов
         if not comparison_key:
             continue
@@ -293,41 +319,10 @@ def build_non_duplicate_text(info: list, isDescription: bool) -> tuple[str, bool
             if not part:
                 continue
 
-            comparison_key = normalize_for_comparison(part)
+            comparison_key = exact_text_key(part)
 
         parts.append(part)
         accepted_keys.add(comparison_key)
         accepted_text = "\n".join(parts)
 
     return (accepted_text, removed_check)
-
-
-# def build_material_text(row):
-#     accepted_text = ""
-#     accepted_keys = set()
-#     parts = []
-
-#     for field_name in TEXT_FIELDS:
-#         value = value_from_material(row, field_name)
-#         if isinstance(value, (list, dict)):
-#             part = extract_json_text(value)
-#         else:
-#             part = clean_text(value)
-#         if not part:
-#             continue
-
-#         comparison_key = normalize_for_comparison(part)
-#         if not comparison_key or comparison_key in accepted_keys:
-#             continue
-
-#         if field_name in FUZZY_DEDUP_FIELDS and accepted_text:
-#             part, removed = remove_duplicates_from_second(accepted_text, part)
-#             if not part:
-#                 continue
-#             comparison_key = normalize_for_comparison(part)
-
-#         parts.append(part)
-#         accepted_keys.add(comparison_key)
-#         accepted_text = "\n".join(parts)
-
-#     return accepted_text
