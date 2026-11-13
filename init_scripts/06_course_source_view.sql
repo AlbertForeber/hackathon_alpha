@@ -2,8 +2,8 @@
 -- Three views: curriculum, personal progress, and one public-card source row.
 
 
-CREATE OR REPLACE VIEW reco.course_curriculum_source
-WITH (security_invoker = true) AS
+CREATE OR REPLACE VIEW reco.course_curriculum_source AS
+
 WITH RECURSIVE base AS (
     SELECT b."CourseId" AS course_id, b."Id" AS binding_id,
            l."Id" AS lesson_id, b."ParentGroupId" AS parent_group_id,

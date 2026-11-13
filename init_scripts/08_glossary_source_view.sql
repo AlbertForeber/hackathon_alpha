@@ -2,8 +2,8 @@
 -- One row per glossary entry; live access is checked separately.
 
 
-CREATE OR REPLACE VIEW reco.glossary_source
-WITH (security_invoker = true) AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS reco.glossary_source AS
+
 SELECT
     'glossary:' || g."Id"::text AS material_id,
     'glossary'::text AS source_type,
@@ -122,3 +122,4 @@ LEFT JOIN LATERAL (
       ON types.entity_type_id = r."ItemTypeId"
     WHERE r."Id" = g."Id"
 ) related ON true;
+CREATE UNIQUE INDEX glossary_source_id_idx ON reco.glossary_source(source_id);

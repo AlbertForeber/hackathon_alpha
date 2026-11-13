@@ -10,7 +10,7 @@ from hackathon_alpha.config import settings
 
 engine = create_async_engine(
     settings.database_url,
-    echo=True,  # Выводить ли выполняемые SQL ,TODO - поставить false
+    echo=False,  # Выводить ли выполняемые SQL ,TODO - поставить false
     pool_pre_ping=True,  # Проверить соединение перед повторным использованием (может быть разорвано)
 )
 

@@ -3,8 +3,8 @@
 -- Live access conditions are supplied separately by reco.material_access.
 
 
-CREATE OR REPLACE VIEW reco.webinar_source
-WITH (security_invoker = true) AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS reco.webinar_source AS
+
 WITH taxonomy AS (
     SELECT l."ContentSettingsId" AS settings_id, 'topic'::text AS kind,
            t."Id" AS id, t."Title" AS title, l."Order" AS sort_order
@@ -254,3 +254,5 @@ LEFT JOIN LATERAL (
       AND NOT ur."IsDeleted"
       AND ur."Value" BETWEEN 1 AND 5
 ) votes ON true;
+
+CREATE UNIQUE INDEX webinar_source_id_idx ON reco.webinar_source(source_id);
