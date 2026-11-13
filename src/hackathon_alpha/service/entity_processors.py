@@ -16,7 +16,8 @@ from ..contracts import (
     OutlinePoint,
     PodcastSource,
     WebinarSource,
-    ContentBlock
+    ContentBlock,
+    MaterialFragment
 )
 from ..normalization_base import build_non_duplicate_text, clean_text
 from .prepare_for_embeddings import (
@@ -24,9 +25,14 @@ from .prepare_for_embeddings import (
     extract_title,
     fit_embedding_texts,
     process_outline_points,
+    build_article_fragment_embedding_text,
+    iter_article_block_text
 )
 
+from typing import Dict
+
 PREPARATION_VERSION = "qwen-q5-1-version"  # TODO сделать из докера
+EMBEDDING_MODEL  = "model" # TODO docker
 
 ### Article-------------------------------------------
 
@@ -105,32 +111,127 @@ def article_to_dictionary(article: ArticleSource) -> dict:
 
     return obj
 
-
-def transform_articles_to_material(articles: list[ArticleSource], tokenizer) -> list[Material]:
+def transform_articles_to_material(articles: list[ArticleSource], 
+                                   material_hashes: dict[str, str],
+                                     fragment_hashes:dict[str, dict[int, str]],
+                                       tokenizer) -> tuple[
+                                                        list[Material],
+                                                        list[dict],
+                                                        list[MaterialFragment],
+                                                        list[dict],
+                                                        list[tuple[str, int]],
+                                                    ]:
     drafts = []
     texts = []
+
+    drafts_fragments = {}
 
     for article in articles:
         draft = article_to_dictionary(article)
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
+        fragments_texts = build_article_fragment_embedding_text(
+                texts=iter_article_block_text(article.content_blocks),
+                tokenizer=tokenizer,
+        )
+        drafts_fragments[draft['material_id']] = fragments_texts
+
     fitted = fit_embedding_texts(texts, tokenizer)
 
+    #обновляем материалы, и делим на те, которым надо эмббединг изменить,
+    #  и у кого простые изменения, не повлиявшие на text_hash
+    embed_materials = []
+    simple_update_materials = []
     for draft, (text, shortened) in zip(drafts, fitted, strict=True):
+
+        text_hashed = sha256(text.encode("utf-8")).hexdigest()
+
         draft["embedding_text"] = text
-        draft["text_hash"] = sha256(text.encode("utf-8")).hexdigest()
+        draft["text_hash"] = text_hashed
         draft["preparation_version"] = PREPARATION_VERSION
 
         flags = dict(draft.get("quality_flags", {}))
+        #shortened флаг
         flags["embedding_text_shortened"] = shortened
         draft["quality_flags"] = flags
 
-    materials = [Material(**draft) for draft in drafts]
-    return materials
+        if text_hashed == material_hashes.get(draft['material_id']):
+            simple_update_materials.append(Material(**draft).model_dump(
+                exclude={"embedding", "embedding_model"},
+            ))
+        else:
+            embed_materials.append(Material(**draft))
 
-def preprocess_article_content_blocks(blocks: list[ContentBlock]):
-    pass
+    
+    #изменения фрагментов, на удаляемые и изменяемые
+    res_fragments= []
+    del_fragments = []
+    simple_update_fragments = []
+    def add_all_frags(adding_fragments, material_id: str):
+
+        for frag in adding_fragments:
+            text_hashed =  sha256(frag['text'].encode("utf-8")).hexdigest()
+
+            frag['material_id'] = material_id
+            frag['preparation_version'] = PREPARATION_VERSION
+            frag['embedding_model'] = EMBEDDING_MODEL
+            frag['text_hash'] = text_hashed
+        
+            res_fragments.append(MaterialFragment(**frag))
+
+
+    for material_id, fragments in drafts_fragments.items():
+
+        if material_id not in fragment_hashes:
+            add_all_frags(fragments, material_id)
+            continue
+        old_hashes = fragment_hashes.get(material_id, {})
+        current_count = len(fragments)
+
+        del_fragments.extend(
+            (material_id, old_order)
+            for old_order in old_hashes
+            if old_order >= current_count
+        )
+
+        for frag in fragments:
+            text_hashed =  sha256(frag['text'].encode("utf-8")).hexdigest()
+        
+            frag['material_id'] = material_id
+            frag['preparation_version'] = PREPARATION_VERSION
+            frag['embedding_model'] = EMBEDDING_MODEL
+            frag['text_hash'] = text_hashed
+
+            fragment= MaterialFragment(**frag)
+            old_hash = fragment_hashes.get(material_id, {}).get(frag["fragment_order"])
+
+            if text_hashed == old_hash:
+                 simple_update_fragments.append(
+                    fragment.model_dump(
+                        include={
+                            "material_id",
+                            "fragment_order",
+                            "source_refs",
+                            "preparation_version",
+                        },
+                        mode="json",
+                    )
+            )
+            else:
+                res_fragments.append(fragment)
+
+    return (
+        embed_materials,
+        simple_update_materials,
+        res_fragments,
+        simple_update_fragments,
+        del_fragments,
+    )
+
+    
+
+
 
 ### WEBINAR--------------------------------------------------------
 def webinar_to_dictionary(webinar: WebinarSource) -> dict:
