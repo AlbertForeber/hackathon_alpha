@@ -3,8 +3,8 @@
 -- Source view for preparing reco.materials; not a replacement for the ETL.
 
 
-CREATE OR REPLACE VIEW reco.article_source
-WITH (security_invoker = true) AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS reco.article_source AS
+
 WITH taxonomy AS (
     SELECT l."ContentSettingsId" AS settings_id, 'topic'::text AS kind,
            t."Id" AS id, t."Title" AS title, l."Order" AS sort_order
@@ -227,3 +227,5 @@ LEFT JOIN LATERAL (
       AND NOT ur."IsDeleted"
       AND ur."Value" BETWEEN 1 AND 5
 ) votes ON true;
+
+CREATE UNIQUE INDEX article_source_id_idx ON reco.article_source(source_id);

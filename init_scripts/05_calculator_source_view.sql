@@ -2,8 +2,8 @@
 -- Canonical materials are CalculatorPages, not a union of two catalogues.
 
 
-CREATE OR REPLACE VIEW reco.calculator_source
-WITH (security_invoker = true) AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS reco.calculator_source AS
+
 WITH rating_types(entity_type_id, is_primary) AS (
     VALUES
         ('7ac1c8c3-18b8-42ea-92ea-fcc10a6d496f'::uuid, true),
@@ -165,3 +165,5 @@ LEFT JOIN LATERAL (
         GROUP BY ur."EntityTypeId", rt.is_primary
     ) r
 ) votes ON true;
+
+CREATE UNIQUE INDEX calculator_source_id_idx ON reco.calculator_source(source_id);

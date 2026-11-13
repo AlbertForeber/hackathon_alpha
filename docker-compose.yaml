@@ -24,7 +24,11 @@ services:
       retries: 3
       start_period: 10s
     environment:
-      - name=value
+      - "DATABASE_HOST=database"
+      - "DATABASE_NAME=test"
+      - "DATABASE_USER=test"
+      - "DATABASE_PASSWORD=test"
+      
     
     depends_on:
       database:
