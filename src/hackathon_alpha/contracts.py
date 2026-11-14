@@ -18,6 +18,13 @@ SourceType = Literal[
     "documents",
     "glossary",
     "calculators",
+    "courses",
+    "articles",
+    "webinars",
+    "podcasts",
+    "documents",
+    "glossary",
+    "calculators",
 ]
 
 
