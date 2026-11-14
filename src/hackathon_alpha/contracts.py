@@ -17,14 +17,7 @@ SourceType = Literal[
     "podcasts",
     "documents",
     "glossary",
-    "calculators",
-    "courses",
-    "articles",
-    "webinars",
-    "podcasts",
-    "documents",
-    "glossary",
-    "calculators",
+    "calculators"
 ]
 
 
@@ -276,6 +269,7 @@ class CourseOutlineNode(DTO):
     parent_not_group: bool
     hierarchy_unreachable: bool
     source_refs: list[SourceRef] = Field(default_factory=list)
+    content_blocks: list[ContentBlock] = Field(default_factory=list)
 
 
 class CourseInfoPoint(DTO):
@@ -472,7 +466,6 @@ class Material(Identity):
 
 
 class MaterialFragment(DTO):
-    fragment_id: int = Field(ge=1)
     material_id: str
     fragment_order: int = Field(ge=0)
     text: str
@@ -486,9 +479,4 @@ class MaterialFragment(DTO):
     def check_text(self) -> Self:
         if self.text.strip() == "":
             raise ValueError("text should not be empty")
-
-    @model_validator(mode="after")
-    def check_material_id(self) -> Self:
-        if self.material_id != f"{self.source_type}:{self.source_id}":
-            raise ValueError("material_id must equal source_type:source_id")
         return self

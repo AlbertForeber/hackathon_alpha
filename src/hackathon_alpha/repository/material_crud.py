@@ -1,0 +1,67 @@
+from collections import defaultdict
+
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from hackathon_alpha.const import APP_SCHEMA_NAME
+from hackathon_alpha.contracts import Material
+from hackathon_alpha.repository.models import MaterialModel
+
+q = """
+SELECT material_id, text_hash FROM {table_name}
+WHERE material_id = ANY(CAST(:ids AS text[]))
+"""
+
+qp = """
+SELECT material_id, fragment_order, text_hash FROM {table_name}
+WHERE material_id = ANY(CAST(:ids AS text[]))
+ORDER BY material_id, fragment_order
+"""
+
+
+async def get_text_hashes_by_ids(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """Возвращает хеши найденных материалов по material_id; отсутствующие ID пропускаются."""
+    if not ids:
+        return {}
+
+    # query = text(q.format(table_name=APP_SCHEME_NAME + ".materials")).bindparams(
+    #     bindparam("ids", expanding=True)
+    # )
+    query = text(q.format(table_name=APP_SCHEMA_NAME + ".material_fragments"))
+    result = await session.execute(query, {"ids": ids})
+
+    return {row["material_id"]: row["text_hash"] for row in result.mappings()}
+
+
+async def get_fragment_text_hashes_by_ids(
+    session: AsyncSession, ids: list[str]
+) -> dict[str, dict[str, int]]:
+    """Возвращает хешни найденных фрагментов по material_id, вывод сортирован по order"""
+    if not ids:
+        return {}
+
+    query = text(q.format(table_name=APP_SCHEMA_NAME + ".material_fragments"))
+    result = await session.execute(query, {"ids": ids})
+
+    ret = defaultdict(dict)
+
+    for row in result.mappings():
+        ret[row["material_id"]][row["fragment_order"]] = row["text_hash"]
+
+    return ret
+
+
+async def upsert_materials(session: AsyncSession, materials: list[Material]):
+    stmt = insert(MaterialModel).values(materials)
+
+    immutable_columns = {"material_id", "source_type", "source_id"}
+    updates = {
+        column.name: stmt.excluded[column.name]
+        for column in MaterialModel.__table__.columns
+        if column.name not in immutable_columns
+    }
+
+    stmt = stmt.on_conflict_do_update(index_elements=[MaterialModel.material_id], set_=updates)
+
+    await session.execute(stmt)
