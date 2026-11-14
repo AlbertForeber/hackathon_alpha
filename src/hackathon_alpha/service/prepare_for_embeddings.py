@@ -1,4 +1,4 @@
-import re
+ import re
 
 from ..contracts import CourseOutlineNode, Label, OutlinePoint
 from ..model.embedding_model import get_embedding_model
@@ -103,7 +103,7 @@ def fit_embedding_texts(
     max_tokens: int = MAX_TOKENS,
 ) -> list[tuple[str, bool]]:
 
-    tokenizer = get_embedding_model().embedding_model
+    tokenizer = get_embedding_model().tokenizer
     # я сделал отдельный доступ к токенизатору через поле класса
     if not texts:
         return []

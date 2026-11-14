@@ -5,8 +5,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hackathon_alpha.const import APP_SCHEMA_NAME
-from hackathon_alpha.contracts import Material
-from hackathon_alpha.repository.models import MaterialModel
+from hackathon_alpha.contracts import Material, MaterialFragment
+from hackathon_alpha.repository.models import MaterialFragmentModel, MaterialModel
 
 q = """
 SELECT material_id, text_hash FROM {table_name}
@@ -53,7 +53,10 @@ async def get_fragment_text_hashes_by_ids(
 
 
 async def upsert_materials(session: AsyncSession, materials: list[Material]):
-    stmt = insert(MaterialModel).values(materials)
+    if not materials:
+        return
+
+    stmt = insert(MaterialModel).values([m.model_dump() for m in materials])
 
     immutable_columns = {"material_id", "source_type", "source_id"}
     updates = {
@@ -64,4 +67,20 @@ async def upsert_materials(session: AsyncSession, materials: list[Material]):
 
     stmt = stmt.on_conflict_do_update(index_elements=[MaterialModel.material_id], set_=updates)
 
+    await session.execute(stmt)
+
+async def upsert_material_fragments(session: AsyncSession, material_fragments: list[MaterialFragment]):
+    if not material_fragments:
+        return
+
+    stmt = insert(MaterialFragmentModel).values([m.model_dump() for m in material_fragments])
+
+    immutable_columns = {"material_id", "fragment_order_id"}
+    updates = {
+        column.name: stmt.excluded[column.name]
+        for column in MaterialFragmentModel.__table__.columns
+        if column not in immutable_columns
+    }
+
+    stmt = stmt.on_conflict_do_update(index_elements=[MaterialFragmentModel.material_id, MaterialFragmentModel.fragment_order], set_=updates)
     await session.execute(stmt)

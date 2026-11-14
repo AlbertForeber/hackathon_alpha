@@ -1,9 +1,8 @@
--- PostgreSQL 15+. Requires reco.duration_to_seconds(text).
--- Three views: curriculum, personal progress, and one public-card source row.
+-- PostgreSQL 15+. Requires duration_to_seconds(text).
+-- Three views: curriculum, person al progress, and one public-card source row.
 
-
-CREATE OR REPLACE VIEW reco.course_curriculum_source AS
-
+CREATE OR REPLACE VIEW reco.course_curriculum_source
+WITH (security_invoker = true) AS
 WITH RECURSIVE base AS (
     SELECT b."CourseId" AS course_id, b."Id" AS binding_id,
            l."Id" AS lesson_id, b."ParentGroupId" AS parent_group_id,
@@ -50,12 +49,32 @@ WITH RECURSIVE base AS (
     SELECT n.*, NULL::integer, ARRAY[n.lesson_id], ARRAY[n.sort_key], true
     FROM nodes n
     WHERE NOT EXISTS (SELECT 1 FROM tree t WHERE t.binding_id = n.binding_id)
+), lesson_content AS (
+    -- Aggregate AFTER the hierarchy. Do not carry lesson bodies through
+    -- recursion or join individual blocks directly to curriculum nodes.
+    SELECT e."LessonId" AS content_lesson_id,
+           jsonb_agg(jsonb_build_object(
+               'block_id', 'LessonEmbedItems:' || e."Id"::text,
+               'kind', 'embed_item',
+               'type_raw', e."Type",
+               'html', nullif(btrim(e."HtmlContent"), ''),
+               'params_raw', e."Params"::text,
+               'sort_order', e."Order",
+               'source_refs', jsonb_build_array(jsonb_build_object(
+                   'table', 'LessonEmbedItems', 'id', e."Id",
+                   'fields', jsonb_build_array('HtmlContent', 'Params')
+               ))
+           ) ORDER BY e."Order" NULLS LAST, e."Id") AS content_blocks
+    FROM public."LessonEmbedItems" e
+    GROUP BY e."LessonId"
 )
 SELECT course_id, binding_id, lesson_id, parent_group_id, title, description,
        is_group, lesson_type_id, lesson_type_title, duration_raw, duration_seconds,
        is_trial, is_closed, closed_until, sort_order, depth, lesson_path, sort_path,
-       parent_missing, parent_not_group, hierarchy_unreachable
-FROM ordered;
+       parent_missing, parent_not_group, hierarchy_unreachable,
+       coalesce(content.content_blocks, '[]'::jsonb) AS content_blocks
+FROM ordered
+LEFT JOIN lesson_content content ON content.content_lesson_id = ordered.lesson_id;
 
 CREATE OR REPLACE VIEW reco.course_user_progress
 WITH (security_invoker = true) AS
@@ -253,6 +272,7 @@ LEFT JOIN LATERAL (
                'sort_order',n.sort_order,'lesson_type_id',n.lesson_type_id,'lesson_type_title',n.lesson_type_title,
                'duration_raw',n.duration_raw,'duration_seconds',n.duration_seconds,
                'is_trial',n.is_trial,'is_closed',n.is_closed,'closed_until',n.closed_until,
+               'content_blocks',n.content_blocks,
                'parent_missing',n.parent_missing,'parent_not_group',n.parent_not_group,
                'hierarchy_unreachable',n.hierarchy_unreachable,
                'source_refs',jsonb_build_array(

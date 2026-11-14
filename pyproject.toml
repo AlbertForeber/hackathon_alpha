@@ -15,18 +15,9 @@ dependencies = [
     "pgvector>=0.5.1",
     "pydantic>=2.14.3",
     "rapidfuzz>=3.14.6",
-    "sha256>=1.0",
     "pydantic-settings>=2.16.2",
     "sqlalchemy[asyncio]>=2.1.8",
     "uvicorn[standart]>=0.54.0",
-
-    "torch==2.14.1",
-    "transformers==5.22.2",
-    "sentence-transformers==6.3.0",
-    "peft==0.21.2",
-    "accelerate==1.15.0",
-    "huggingface-hub==2.4.0",
-    "safetensors==0.8.0",
 ]
 
 [build-system]
@@ -47,13 +38,3 @@ extend-exclude = ["notebooks"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "UP"]
-
-[tool.uv.sources]
-torch = [
-    {index = "pytorch-cu126", marker = "sys_platform == 'linux' or sys_platform == 'win32'"},
-]
-
-[[tool.uv.index]]
-name = "pytorch-cu126"
-url = "https://download.pytorch.org/whl/cu126"
-explicit = true

@@ -113,7 +113,7 @@ LEFT JOIN LATERAL (
                    E' \t\n\r' || chr(160) || chr(8239) || chr(8203) || chr(65279)
                ), '') AS html
         FROM public."CalculatorPageEmbedItems" raw
-        WHERE raw."CalculatorPageId" = p."Id"
+        WHERE raw."CalculatorPageId" = p."Id" AND (raw."Type" IS NULL OR raw."Type" NOT IN (5, 6, 8, 9))
     ) e
 ) blocks ON true
 
