@@ -1,0 +1,40 @@
+[project]
+name = "alpha-embedder"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "albert", email = "albert.foreber@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.162.2",
+    "pydantic>=2.14.3",
+    "pydantic-settings>=2.16.2",
+    "uvicorn[standard]>=0.54.0",
+    "numpy>=2.5.4",
+    "torch==2.14.1",
+    "transformers==5.22.2",
+    "sentence-transformers==6.3.0",
+    "peft==0.21.2",
+    "accelerate==1.15.0",
+    "huggingface-hub==2.4.0",
+    "safetensors==0.8.0",
+]
+
+[project.scripts]
+alpha-embedder = "alpha_embedder:main"
+
+[build-system]
+requires = ["uv_build>=0.11.29,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu126", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
