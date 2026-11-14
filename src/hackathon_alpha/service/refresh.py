@@ -1,0 +1,100 @@
+import logging
+from hashlib import sha256
+from uuid import UUID
+
+from hackathon_alpha.const import SOURCE_BINDINGS, SourceTypeEnum
+from hackathon_alpha.contracts import Material
+from hackathon_alpha.repository.db.engine import sessionLocal
+from hackathon_alpha.repository.log_crud import get_last_entity_update
+from hackathon_alpha.repository.material_crud import (
+    get_fragment_text_hashes_by_ids,
+    get_text_hashes_by_ids,
+    upsert_materials,
+)
+from hackathon_alpha.repository.source_crud import get_entities_batch, refresh_entities
+
+logger = logging.getLogger(__name__)
+
+
+def build_demo_material() -> Material:
+    """Создаёт синтетический материал для ручной проверки валидации и UPSERT."""
+    source_id = UUID("00000000-0000-4000-8000-000000000001")
+    embedding_text = (
+        "Тестовый материал: первые клиенты кофейни.\n"
+        "Определите целевую аудиторию, подготовьте предложение "
+        "и проверьте один канал привлечения клиентов."
+    )
+    return Material(
+        material_id=f"articles:{source_id}",
+        source_type="articles",
+        source_id=source_id,
+        title="Тестовый материал: первые клиенты кофейни",
+        description="Синтетический пример для ручного тестирования.",
+        quality_flags={"is_synthetic": True},
+        embedding_text=embedding_text,
+        embedding=None,
+        embedding_model=None,
+        preparation_version="demo-v1",
+        text_hash=sha256(embedding_text.encode("utf-8")).hexdigest(),
+    )
+
+
+async def run_refresh():
+    for source_type in SourceTypeEnum:
+        after_id = None
+        n_update = 0
+
+        async with sessionLocal() as session:
+            try:
+                await refresh_entities(source_type, session)
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                logger.exception(
+                    "Failed to refresh view for entity type: %s",
+                    source_type,
+                )
+                continue
+
+        while True:
+            async with sessionLocal() as session:
+                try:
+                    last_update = await get_last_entity_update(session, source_type)
+                    entities = await get_entities_batch(source_type, session, last_update, after_id)
+
+                    if not entities:
+                        break
+
+                    source_type_class = SOURCE_BINDINGS[source_type][1]
+                    entities = [source_type_class.model_validate(row) for row in entities]
+
+                    ids = [x.material_id for x in entities]
+                    materials_hashes = await get_text_hashes_by_ids(session, ids)
+                    fragment_material_hashes = await get_fragment_text_hashes_by_ids(session, ids)
+
+                    process_demo(entities, materials_hashes, fragment_material_hashes, source_type)
+                    after_id = entities[-1].source_id
+
+                    n_update += len(entities)
+
+                    await upsert_materials(session, [build_demo_material()])
+
+                    await session.commit()
+                except Exception:
+                    await session.rollback()
+                    logger.exception(
+                        "Failed to process entity type: %s. Last ID: %s",
+                        source_type,
+                        after_id,
+                    )
+                    break
+        logger.info("Total %s: %d", source_type, n_update)
+
+
+def process_demo(ent, hashes, frag_hashes, source_type):
+    logger.info(
+        "Successfully processed: %d entities, %d hashes. Entity type: %s",
+        len(ent),
+        len(hashes),
+        source_type,
+    )

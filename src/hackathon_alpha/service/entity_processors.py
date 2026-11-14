@@ -670,7 +670,7 @@ def transform_course_to_material(courses: list[CourseSource], material_hashes: d
         drafts.append(draft)
         texts.append(draft["embedding_text"])
         fragments_texts = build_fragment_embedding_text(
-                texts=iter_article_and_document_block_text(course.content_blocks),
+                texts=iter_course_block_text(course.outline),
                 tokenizer=tokenizer,
         )
         drafts_fragments[draft['material_id']] = fragments_texts

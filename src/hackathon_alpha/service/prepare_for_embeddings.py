@@ -343,6 +343,23 @@ def iter_course_block_text(
             part.append(f"Подтема: {block.title}.")
         if block.text:
             part.append(f"Описание: {block.text}.")
+
+        if block.is_closed:
+            part.append(f"Недоступен всем.")
+        else:
+            part.append(f"Открытый урок.")
+
+        mini_parts_from_lessons = []
+        for mini_block in block.content_blocks:
+            if mini_block.html:
+                mini_parts_from_lessons.append(clean_text(mini_block.html))
+            if mini_block.params_raw:
+                mini_parts_from_lessons.append(process_params_json(mini_block.params_raw))
+        if mini_parts_from_lessons:
+            part.append(f"Части: ")
+            part.append(' '.join(mini_parts_from_lessons))
+
+        
         full_text = ' '.join(part)
 
         yield full_text, block
