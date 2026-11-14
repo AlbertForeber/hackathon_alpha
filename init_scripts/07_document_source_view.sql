@@ -129,7 +129,7 @@ LEFT JOIN LATERAL (
         ) ORDER BY e."Order" NULLS LAST, e."Id"
     ) AS items
     FROM public."DocumentEmbedItems" e
-    WHERE e."DocumentId" = d."Id"
+    WHERE e."DocumentId" = d."Id" AND (e."Type" IS NULL OR e."Type" NOT IN (5, 6, 8, 9))
 ) blocks ON true
 
 LEFT JOIN LATERAL (

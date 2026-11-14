@@ -1,4 +1,4 @@
-import re
+ import re
 
 from ..contracts import CourseOutlineNode,SourceRef, Label, OutlinePoint, ContentBlock
 from typing import Iterable, Iterator

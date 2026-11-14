@@ -3,15 +3,17 @@ from hashlib import sha256
 from uuid import UUID
 
 from hackathon_alpha.const import SOURCE_BINDINGS, SourceTypeEnum
-from hackathon_alpha.contracts import Material
+from hackathon_alpha.contracts import Material, MaterialFragment
 from hackathon_alpha.repository.db.engine import sessionLocal
 from hackathon_alpha.repository.log_crud import get_last_entity_update
 from hackathon_alpha.repository.material_crud import (
     get_fragment_text_hashes_by_ids,
     get_text_hashes_by_ids,
     upsert_materials,
+    upsert_material_fragments
 )
 from hackathon_alpha.repository.source_crud import get_entities_batch, refresh_entities
+from hackathon_alpha.service.entity_processors import transform_articles_to_material
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +38,25 @@ def build_demo_material() -> Material:
         embedding_model=None,
         preparation_version="demo-v1",
         text_hash=sha256(embedding_text.encode("utf-8")).hexdigest(),
+    )
+
+
+def build_demo_material_fragment() -> MaterialFragment:
+    """Создаёт тестовый фрагмент материала из build_demo_material()."""
+    material = build_demo_material()
+    text = (
+        "Определите целевую аудиторию кофейни и подготовьте предложение "
+        "для первых клиентов."
+    )
+    return MaterialFragment(
+        material_id=material.material_id,
+        fragment_order=0,
+        text=text,
+        embedding=None,
+        embedding_model=None,
+        preparation_version=material.preparation_version,
+        text_hash=sha256(text.encode("utf-8")).hexdigest(),
+        source_refs=[],
     )
 
 
@@ -73,11 +94,14 @@ async def run_refresh():
                     fragment_material_hashes = await get_fragment_text_hashes_by_ids(session, ids)
 
                     process_demo(entities, materials_hashes, fragment_material_hashes, source_type)
+
+                    if source_type == SourceTypeEnum.ARTICLES:
+                        mats = transform_articles_to_material(entities)
+                        await upsert_materials(session, mats)
+
                     after_id = entities[-1].source_id
-
                     n_update += len(entities)
-
-                    await upsert_materials(session, [build_demo_material()])
+                    await upsert_material_fragments(session, [build_demo_material_fragment()])
 
                     await session.commit()
                 except Exception:
