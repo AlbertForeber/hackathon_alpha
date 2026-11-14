@@ -33,7 +33,7 @@ class MaterialModel(Base):
 
     material_id: Mapped[str] = mapped_column(primary_key=True)
     source_type: Mapped[str]
-    source_id: Mapped[UUID]
+    source_id: Mapped[str] = mapped_column(UUID)
 
     title: Mapped[str]
     description: Mapped[str | None]

@@ -1,8 +1,10 @@
 import logging
 import sys
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query
 
+from hackathon_alpha.service.client import main_system_client
 from hackathon_alpha.service.refresh import run_refresh
 
 logging.basicConfig(
@@ -10,8 +12,19 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     handlers=[logging.StreamHandler(sys.stdout)],
 )
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: client is ready
+    yield
+    # Graceful shutdown
+    await main_system_client.close()
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 @app.get("/health")

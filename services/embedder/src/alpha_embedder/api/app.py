@@ -1,0 +1,55 @@
+import asyncio
+import logging
+import sys
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import Body, Depends, FastAPI
+
+from alpha_embedder.embedding_model import EmbeddingModel, get_embedding_model
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[logging.StreamHandler(sys.stdout)],
+)
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.model = await asyncio.to_thread(get_embedding_model)
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.post("/fit_texts")
+async def fit_texts(
+    model: Annotated[EmbeddingModel, Depends(get_embedding_model)], texts: list[str] = Body()
+) -> list[tuple[str, bool]]:
+
+    # TODO убрать
+    logger.info("Received %d texts for fitting", len(texts))
+    return model.prepare_documents(texts)
+
+
+@app.post("/build_plan")
+async def build_plan(
+    model: Annotated[EmbeddingModel, Depends(get_embedding_model)], block_texts: list[str] = Body()
+) -> list[dict]:
+
+    # TODO убрать
+    logger.info("Received %d block texts for plan creating", len(block_texts))
+    return model.build_fragment_plan(block_texts)
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {
+        "status": "ok",
+        "device": app.state.model.device,
+        "model_version": app.state.model.model_version,
+    }

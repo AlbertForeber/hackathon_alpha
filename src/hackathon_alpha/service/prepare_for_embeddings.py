@@ -1,16 +1,17 @@
- import re
-
-from ..contracts import CourseOutlineNode,SourceRef, Label, OutlinePoint, ContentBlock
-from typing import Iterable, Iterator
-from ..model.embedding_model import get_embedding_model
-from ..normalization_base import clean_text, exact_text_key
 import json
+import re
+from collections.abc import Iterable, Iterator
+
+from ..contracts import ContentBlock, CourseOutlineNode, Label, OutlinePoint, SourceRef
+from ..normalization_base import clean_text
+from .client import main_system_client
 
 PUNCT = re.compile(r"[,:;.!?…—](?=\s|$)")
 MAX_TOKENS = 1024  # брать бы из докера
 
 ALFA_RE = re.compile(r"alfa|альфа", re.IGNORECASE)
 PROMO_LABELS = {"new", "популярное", "актуальное"}
+
 
 def process_outline_points(points: list[OutlinePoint | CourseOutlineNode]):
     outline = []
@@ -59,13 +60,10 @@ def extract_title(items: list[Label], is_industry_label=False):
     return titles
 
 
-
-
 def fit_embedding_texts(
     texts: list[str],
     tokenizer,
     max_tokens: int = MAX_TOKENS,
-    
 ) -> list[tuple[str, bool]]:
 
     # tokenizer = get_embedding_model().embedding_model
@@ -133,85 +131,118 @@ def fit_embedding_texts(
         pending = retry
 
     return result
+
+
 ## fragments
 
-def build_fragment_embedding_text(
-    texts: Iterable[tuple[str, ContentBlock|OutlinePoint| CourseOutlineNode]],
-    tokenizer,
-    max_tokens = MAX_TOKENS
-)-> list[dict]:
-    def fits(text: str)->bool:
-        ids = tokenizer.encode(
-            text, add_special_tokens = True,
-            truncation=False
-        )
-        return len(ids)<=max_tokens
+# TODO убрать
+# def build_fragment_embedding_text(
+#     texts: Iterable[tuple[str, ContentBlock|OutlinePoint| CourseOutlineNode]],
+#     tokenizer,
+#     max_tokens = MAX_TOKENS
+# )-> list[dict]:
+#     def fits(text: str)->bool:
+#         ids = tokenizer.encode(
+#             text, add_special_tokens = True,
+#             truncation=False
+#         )
+#         return len(ids)<=max_tokens
 
-    fragments = []
-    cur = ""
-    cur_refs: list[SourceRef] = []
-    order = 0
+#     fragments = []
+#     cur = ""
+#     cur_refs: list[SourceRef] = []
+#     order = 0
 
+#     for block_text, block in texts:
+#         block_text = block_text.strip()
+
+#         if not block_text:
+#             continue
+
+#         candidate = (cur + "\n" + block_text if cur else block_text)
+
+#         if fits(candidate):
+#             cur = candidate
+#             cur_refs.extend(block.source_refs)
+#             continue
+
+#         if cur:
+#             fragments.append({
+#                 "text": cur,
+#                 "source_refs": cur_refs.copy(),
+#                 "fragment_order": order,
+#             })
+#             order+=1
+#             cur = ""
+#             cur_refs = []
+
+#         if not fits(block_text):
+#             block_text, _ = fit_embedding_texts(
+#                 [block_text],
+#                 tokenizer=tokenizer,
+#                 max_tokens=max_tokens,
+#             )[0]
+
+#         cur = block_text
+#         cur_refs = list(block.source_refs)
+
+
+#     if cur:
+#         fragments.append({
+#             "text": cur,
+#             "source_refs": cur_refs.copy(),
+#             "fragment_order":order
+#         })
+
+
+#     return fragments
+async def build_fragment_embedding_text(
+    texts: Iterable[tuple[str, ContentBlock | OutlinePoint | CourseOutlineNode]],
+) -> list[dict]:
+    # 1) локальная предобработка — индексы стабильны относительно этого списка
+    cleaned: list[tuple[str, object]] = []
     for block_text, block in texts:
         block_text = block_text.strip()
-
         if not block_text:
             continue
+        cleaned.append((block_text, block))
 
-        candidate = (cur + "\n" + block_text if cur else block_text)
+    if not cleaned:
+        return []
 
-        if fits(candidate):
-            cur = candidate
-            cur_refs.extend(block.source_refs)
-            continue
+    # 2) один RPC — вся токенизация, группировка и обрезка
+    plan = await main_system_client.build_plan(block_texts=[t for t, _ in cleaned])
 
-        if cur:
-            fragments.append({
-                "text": cur,
-                "source_refs": cur_refs.copy(),
+    # 3) восстановление source_refs по индексам
+    fragments = []
+    for order, frag in enumerate(plan):
+        refs: list[SourceRef] = []
+        for idx in frag["block_indexes"]:
+            refs.extend(cleaned[idx][1].source_refs)
+        fragments.append(
+            {
+                "text": frag["text"],
+                "source_refs": refs,
                 "fragment_order": order,
-            })
-            order+=1
-            cur = ""
-            cur_refs = []
-
-        if not fits(block_text):
-            block_text, _ = fit_embedding_texts(
-                [block_text],
-                tokenizer=tokenizer,
-                max_tokens=max_tokens,
-            )[0]
-
-        cur = block_text
-        cur_refs = list(block.source_refs)
-
-        
-    if cur:
-        fragments.append({
-            "text": cur,
-            "source_refs": cur_refs.copy(),
-            "fragment_order":order
-        })
-
+            }
+        )
     return fragments
 
-def process_params_json(params: str | None,
-                        type_raw: int) -> str:
-    
+
+def process_params_json(params: str | None, type_raw: int) -> str:
+
     if not params or not params.strip():
         return ""
-    
+
     info = json.loads(params)
 
     if not isinstance(info, dict):
-            raise ValueError("Params должен содержать JSON-объект")
+        raise ValueError("Params должен содержать JSON-объект")
 
     # для карточке с ссылками на другие материалы
-    if type_raw == 0 and (
-        info.get("hasSidebar") or info.get("link")
-    ):
+    if type_raw == 0 and (info.get("hasSidebar") or info.get("link")):
         return ""
-    
+
     parts = []
 
     def add_field(label: str, value):
@@ -271,71 +302,60 @@ def process_params_json(params: str | None,
                 image_texts.append(f"- {text}")
 
         if image_texts:
-            parts.append(
-                "Подписи фото:\n"
-                + "\n".join(image_texts)
-            )
+            parts.append("Подписи фото:\n" + "\n".join(image_texts))
 
     return "\n".join(parts)
 
 
 def iter_article_and_document_block_text(
-        blocks: Iterable[ContentBlock],
+    blocks: Iterable[ContentBlock],
 ) -> Iterator[tuple[str, ContentBlock]]:
     for block in blocks:
-        if  block.type_raw ==8:
-            continue
-
         html_text = clean_text(block.html)
         params_text = process_params_json(
             block.params_raw,
             block.type_raw,
-        ) 
-
-        text = " ".join(
-            part
-            for part in (html_text, params_text)
-            if part
         )
-        
+
+        text = " ".join(part for part in (html_text, params_text) if part)
+
         if text:
             yield text, block
 
-def iter_webinar_block_text(
-        blocks: Iterable[OutlinePoint]
-)-> Iterator[tuple[str, OutlinePoint]]:
+
+def iter_webinar_block_text(blocks: Iterable[OutlinePoint]) -> Iterator[tuple[str, OutlinePoint]]:
     for block in blocks:
         parts = []
         if block.title:
             parts.append(f"Подтема: {clean_text(block.title)}.")
         if block.is_main:
-                parts.append(f"Основная тема!")
+            parts.append("Основная тема!")
         if block.text:
             parts.append(f"Описание подтемы: {clean_text(block.text)}.")
 
-        full_text = ' '.join(parts)
+        full_text = " ".join(parts)
         if full_text:
             yield full_text, block
-        
-def iter_podcast_block_text(
-    blocks: Iterable[OutlinePoint]
-)-> Iterator[tuple[str, OutlinePoint]]:
+
+
+def iter_podcast_block_text(blocks: Iterable[OutlinePoint]) -> Iterator[tuple[str, OutlinePoint]]:
     for block in blocks:
         parts = []
         if block.title:
             parts.append(f"Подтема: {clean_text(block.title)}.")
         if block.is_main:
-            parts.append(f"Основная тема!")
+            parts.append("Основная тема!")
         if block.text:
             parts.append(f"Описание: {clean_text(block.text)}")
 
-        full_text = ' '.join(parts)
+        full_text = " ".join(parts)
         if full_text:
             yield full_text, block
 
+
 def iter_course_block_text(
-        blocks: Iterable[CourseOutlineNode]
-)-> Iterator[tuple[str, CourseOutlineNode]]:
+    blocks: Iterable[CourseOutlineNode],
+) -> Iterator[tuple[str, CourseOutlineNode]]:
     """CourseLessonBindings используется для создания фрагментов курса"""
     for block in blocks:
         part = []
@@ -345,62 +365,58 @@ def iter_course_block_text(
             part.append(f"Описание: {block.text}.")
 
         if block.is_closed:
-            part.append(f"Недоступен всем.")
+            part.append("Недоступен всем.")
         else:
-            part.append(f"Открытый урок.")
+            part.append("Открытый урок.")
 
         mini_parts_from_lessons = []
         for mini_block in block.content_blocks:
             if mini_block.html:
                 mini_parts_from_lessons.append(clean_text(mini_block.html))
             if mini_block.params_raw:
-                mini_parts_from_lessons.append(process_params_json(mini_block.params_raw))
+                mini_parts_from_lessons.append(
+                    process_params_json(mini_block.params_raw, mini_block.type_raw)
+                )
         if mini_parts_from_lessons:
-            part.append(f"Части: ")
-            part.append(' '.join(mini_parts_from_lessons))
+            part.append("Части: ")
+            part.append(" ".join(mini_parts_from_lessons))
 
-        
-        full_text = ' '.join(part)
+        full_text = " ".join(part)
 
         yield full_text, block
 
-def iter_glossary_block_text(blocks: Iterable[ContentBlock]
-)-> Iterator[tuple[str, ContentBlock]]:
+
+def iter_glossary_block_text(blocks: Iterable[ContentBlock]) -> Iterator[tuple[str, ContentBlock]]:
 
     for block in blocks:
         html_text = clean_text(block.html)
         params_text = process_params_json(
             block.params_raw,
             block.type_raw,
-        ) 
-
-        full_text = " ".join(
-            part
-            for part in (html_text, params_text)
-            if part
         )
+
+        full_text = " ".join(part for part in (html_text, params_text) if part)
 
         if full_text:
             yield full_text, block
 
-def iter_calculator_block_text(blocks: Iterable[ContentBlock]
-)-> Iterator[tuple[str, ContentBlock]]:
+
+def iter_calculator_block_text(
+    blocks: Iterable[ContentBlock],
+) -> Iterator[tuple[str, ContentBlock]]:
 
     for block in blocks:
         html_text = clean_text(block.html)
         params_text = process_params_json(
             block.params_raw,
             block.type_raw,
-        ) 
-
-        full_text = " ".join(
-            part
-            for part in (html_text, params_text)
-            if part
         )
+
+        full_text = " ".join(part for part in (html_text, params_text) if part)
 
         if full_text:
             yield full_text, block
+
 
 ### material
 def build_material_embedding_text(
@@ -441,4 +457,3 @@ def build_material_embedding_text(
     embd_text = "\n\n".join(parts)
 
     return embd_text
-
