@@ -1,16 +1,3 @@
-"""Configurable formulas for material complexity and user expertise.
-
-The functions are deliberately independent of pandas and database models.
-They accept ordinary scalars, sequences and mappings, which makes them usable
-from notebooks, offline jobs and the application layer.
-
-Catalog-level parameters must be fitted offline and then reused consistently:
-
-* robust-log caps are fitted on the material catalog;
-* complexity percentiles are fitted on the same catalog;
-* beginner/expert thresholds are fitted on supported user-label profiles.
-"""
-
 from collections.abc import Mapping, Sequence
 from math import isfinite, log1p
 
@@ -41,11 +28,10 @@ def term_occurrence_count(
     *,
     max_per_term: int | None = None,
 ) -> int:
-    """Return total glossary-term occurrences.
+    """возвращает общее кол-во терминов из глоссария в тексте
 
-    ``max_per_term=None`` reproduces ``O_m = sum_g N_(m,g)``. Set a positive
-    cap, for example ``max_per_term=3``, to reduce the effect of repeatedly
-    mentioning one term.
+    ``max_per_term=None`` положительная граница количевства кникального термина 
+    для того чтобы огрничить вклад от частых терминов
     """
 
     if max_per_term is not None and max_per_term <= 0:
@@ -61,7 +47,7 @@ def term_occurrence_count(
 
 
 def unique_term_count(term_counts: Mapping[str, int]) -> int:
-    """Return ``U_m``: the number of glossary terms occurring at least once."""
+    """возвращает количесвто уникальных терминов в материала"""
 
     if any(int(count) < 0 for count in term_counts.values()):
         raise ValueError("term counts must be non-negative")
@@ -72,9 +58,9 @@ def term_density(
     occurrence_count: int | float,
     word_count: int | float,
     *,
-    per_words: float = 1000.0,
+    per_words: float = 1000.0, 
 ) -> float:
-    """Return ``D_m = per_words * O_m / max(W_m, 1)``."""
+    """возвращает плотность терминов на ``per_words`` слов"""
 
     occurrence_count = float(occurrence_count)
     word_count = float(word_count)
@@ -89,7 +75,7 @@ def term_density(
 
 
 def fit_robust_log_cap(values: ArrayLike, *, cap_quantile: float = 0.95) -> float:
-    """Fit the catalog cap ``Q_q(log(1 + max(x, 0)))``."""
+    """рассчитать верхнюю границу логарифмической шкалы"""
 
     cap_quantile = _check_probability(cap_quantile, "cap_quantile")
     array = _nonnegative_finite_values(values, "values")
@@ -97,7 +83,7 @@ def fit_robust_log_cap(values: ArrayLike, *, cap_quantile: float = 0.95) -> floa
 
 
 def robust_log_normalize(value: int | float, cap: int | float) -> float:
-    """Apply robust-log normalization to one value using a pre-fitted cap."""
+    """робастная лог нормализация с верхней границой(которая должна уже быть вычислена)"""
 
     value = float(value)
     cap = float(cap)
@@ -114,10 +100,9 @@ def robust_log_normalize_many(
     cap_quantile: float = 0.95,
     cap: float | None = None,
 ) -> tuple[NDArray[np.float64], float]:
-    """Normalize a one-dimensional catalog and return ``(scores, cap)``.
+    """нормализация массива.
 
-    Pass ``cap`` to transform new values with an already fitted catalog scale.
-    If it is omitted, the cap is fitted from ``values``.
+    cap передаётся если у нас до этого уже была вычислена верхняя граница.
     """
 
     array = _nonnegative_finite_values(values, "values")
@@ -137,11 +122,7 @@ def material_complexity(
     unique_weight: float = 0.4,
     density_weight: float = 0.6,
 ) -> float:
-    """Return weighted material complexity ``C_m`` in ``[0, 1]``.
-
-    Weights are normalized by their sum, so experiments such as ``(6, 4)``
-    and ``(0.6, 0.4)`` are equivalent.
-    """
+    """упрощённая формула для просчёта сложности текста"""
 
     unique_term_score = _check_probability(unique_term_score, "unique_term_score")
     term_density_score = _check_probability(term_density_score, "term_density_score")
@@ -166,7 +147,7 @@ def material_complexity_from_counts(
     density_weight: float = 0.6,
     per_words: float = 1000.0,
 ) -> float:
-    """Convenience wrapper from raw counts to the final material complexity."""
+    """нормализация для сырых метрик и вывод итоговой формулы сложности"""
 
     density = term_density(term_occurrences, word_count, per_words=per_words)
     return material_complexity(
@@ -178,11 +159,7 @@ def material_complexity_from_counts(
 
 
 def percentile_ranks(values: ArrayLike) -> NDArray[np.float64]:
-    """Return average percentile ranks in ``(0, 1]``.
-
-    Ties receive their average rank. The result matches the behavior of
-    ``pandas.Series.rank(method='average', pct=True)`` for finite values.
-    """
+    """возвращает ранки процентиля [0, 1]."""
 
     array = np.asarray(values, dtype=np.float64)
     if array.ndim != 1 or array.size == 0:
@@ -208,14 +185,14 @@ def percentile_ranks(values: ArrayLike) -> NDArray[np.float64]:
 
 
 def center_complexity_percentile(complexity_percentile: int | float) -> float:
-    """Map catalog-relative complexity from ``[0, 1]`` to ``[-1, 1]``."""
+    """центрирование сложности по процентилю (мы меняем диапазон с [0, 1] на [-1, 1])"""
 
     percentile = _check_probability(complexity_percentile, "complexity_percentile")
     return 2.0 * percentile - 1.0
 
 
 def label_expertise(completed_course_complexities: Sequence[float]) -> tuple[float | None, int]:
-    """Return ``(E_(u,l), n_(u,l))`` for completed courses carrying a label."""
+    """для каждого тега возвращается сложность и кол-во завершённых курсов"""
 
     support = len(completed_course_complexities)
     if support == 0:
@@ -234,7 +211,7 @@ def expertise_thresholds(
     beginner_quantile: float = 0.33,
     expert_quantile: float = 0.67,
 ) -> tuple[float, float]:
-    """Fit beginner and expert thresholds on supported user-label scores."""
+    """просчитывание низжних и верхник квантилей (границы начинающего и эксперта)"""
 
     beginner_quantile = _check_probability(beginner_quantile, "beginner_quantile")
     expert_quantile = _check_probability(expert_quantile, "expert_quantile")
@@ -257,7 +234,7 @@ def expertise_flag(
     *,
     min_support: int = 2,
 ) -> int:
-    """Convert continuous user-label expertise to ``-1``, ``0`` or ``+1``."""
+    """пороговая функция для экспертизы"""
 
     if support < 0 or min_support <= 0:
         raise ValueError("support must be non-negative and min_support must be positive")
@@ -282,7 +259,7 @@ def label_type_weight(
     tag_weight: float = 1.0,
     overrides: Mapping[str, float] | None = None,
 ) -> float:
-    """Return ``beta_l`` for a taxonomy type, optionally using overrides."""
+    """вес для тегов. у топиков вес больше так как он объясняет основную тему материала, когда теги - подтемы"""
 
     weights = {"topic": float(topic_weight), "tag": float(tag_weight)}
     if overrides:
@@ -301,7 +278,7 @@ def material_expertise(
     *,
     default: float = 0.0,
 ) -> float:
-    """Return weighted ``F_(u,m)`` over known material labels."""
+    """считает уровень пользователя относительно мтериала"""
 
     flags = np.asarray(label_flags, dtype=np.float64)
     weights = np.asarray(label_weights, dtype=np.float64)
@@ -320,7 +297,7 @@ def material_expertise(
 
 
 def difficulty_fit(user_material_expertise: float, complexity_percentile: float) -> float:
-    """Return ``Fit_(u,m) = F_(u,m) * (2 * P_m - 1)``."""
+    """возвращает итоговы boost/penalty"""
 
     expertise = float(user_material_expertise)
     if not isfinite(expertise) or not -1.0 <= expertise <= 1.0:
@@ -334,10 +311,7 @@ def apply_difficulty_fit(
     *,
     difficulty_weight: float = 0.1,
 ) -> float:
-    """Apply the personalization correction to an existing retrieval score.
-
-    The function intentionally does not clip the result because the valid
-    score range depends on the surrounding retrieval pipeline.
+    """просто добавляет текущей оценке boost/penalty по сложности с своим весом
     """
 
     base_score = float(base_score)
