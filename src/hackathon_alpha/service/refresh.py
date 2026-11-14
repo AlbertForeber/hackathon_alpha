@@ -1,5 +1,6 @@
 import logging
 from hashlib import sha256
+from time import perf_counter
 from uuid import UUID
 
 from hackathon_alpha.const import SOURCE_BINDINGS, SourceTypeEnum
@@ -9,11 +10,11 @@ from hackathon_alpha.repository.log_crud import get_last_entity_update
 from hackathon_alpha.repository.material_crud import (
     get_fragment_text_hashes_by_ids,
     get_text_hashes_by_ids,
+    upsert_material_fragments,
     upsert_materials,
-    upsert_material_fragments
 )
 from hackathon_alpha.repository.source_crud import get_entities_batch, refresh_entities
-from hackathon_alpha.service.entity_processors import transform_articles_to_material
+from hackathon_alpha.service.entity_processors import transform_any
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +45,7 @@ def build_demo_material() -> Material:
 def build_demo_material_fragment() -> MaterialFragment:
     """Создаёт тестовый фрагмент материала из build_demo_material()."""
     material = build_demo_material()
-    text = (
-        "Определите целевую аудиторию кофейни и подготовьте предложение "
-        "для первых клиентов."
-    )
+    text = "Определите целевую аудиторию кофейни и подготовьте предложение для первых клиентов."
     return MaterialFragment(
         material_id=material.material_id,
         fragment_order=0,
@@ -61,7 +59,9 @@ def build_demo_material_fragment() -> MaterialFragment:
 
 
 async def run_refresh():
+    en_started = perf_counter()
     for source_type in SourceTypeEnum:
+        started = perf_counter()
         after_id = None
         n_update = 0
 
@@ -93,17 +93,25 @@ async def run_refresh():
                     materials_hashes = await get_text_hashes_by_ids(session, ids)
                     fragment_material_hashes = await get_fragment_text_hashes_by_ids(session, ids)
 
-                    process_demo(entities, materials_hashes, fragment_material_hashes, source_type)
+                    # TODO удаление материалов надо учесть мне + эмбеддинги
+                    (
+                        mat_to_emb,
+                        mat_to_ups,
+                        fraq_to_emb,
+                        fraq_to_ups,
+                        fraq_to_del,
+                    ) = await transform_any(
+                        source_type, entities, materials_hashes, fragment_material_hashes
+                    )
 
-                    if source_type == SourceTypeEnum.ARTICLES:
-                        mats = transform_articles_to_material(entities)
-                        await upsert_materials(session, mats)
+                    await upsert_materials(session, mat_to_emb + mat_to_ups)
+                    await upsert_material_fragments(session, fraq_to_emb + fraq_to_ups)
 
                     after_id = entities[-1].source_id
                     n_update += len(entities)
-                    await upsert_material_fragments(session, [build_demo_material_fragment()])
 
                     await session.commit()
+                    process_demo(entities, materials_hashes, fragment_material_hashes, source_type)
                 except Exception:
                     await session.rollback()
                     logger.exception(
@@ -112,13 +120,22 @@ async def run_refresh():
                         after_id,
                     )
                     break
-        logger.info("Total %s: %d", source_type, n_update)
+        elapsed = perf_counter() - started
+        logger.info(
+            "Total succesfully processed entities '%s': %d. Time elapsed: %.3f seconds",
+            source_type,
+            n_update,
+            elapsed,
+        )
+
+    en_elapsed = perf_counter() - en_started
+    logger.info("Refresh job finished. Time elapsed: %.3f seconds", en_elapsed)
 
 
 def process_demo(ent, hashes, frag_hashes, source_type):
     logger.info(
-        "Successfully processed: %d entities, %d hashes. Entity type: %s",
-        len(ent),
+        "Successfully processed batch: %d inserted, %d updated. Entity type: %s",
+        len(ent) - len(hashes),
         len(hashes),
         source_type,
     )

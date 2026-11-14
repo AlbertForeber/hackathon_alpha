@@ -4,6 +4,7 @@ from sqlalchemy import URL
 
 
 class Settings(BaseSettings):
+    embedder_url: str = "http://127.0.0.1:8001"
     database_host: str = "localhost"
     database_port: int = Field(default=5432, ge=1, le=65535)
     database_name: str

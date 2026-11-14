@@ -56,7 +56,7 @@ async def upsert_materials(session: AsyncSession, materials: list[Material]):
     if not materials:
         return
 
-    stmt = insert(MaterialModel).values([m.model_dump() for m in materials])
+    stmt = insert(MaterialModel).values([m.model_dump(mode="json") for m in materials])
 
     immutable_columns = {"material_id", "source_type", "source_id"}
     updates = {
@@ -66,14 +66,18 @@ async def upsert_materials(session: AsyncSession, materials: list[Material]):
     }
 
     stmt = stmt.on_conflict_do_update(index_elements=[MaterialModel.material_id], set_=updates)
-
     await session.execute(stmt)
 
-async def upsert_material_fragments(session: AsyncSession, material_fragments: list[MaterialFragment]):
+
+async def upsert_material_fragments(
+    session: AsyncSession, material_fragments: list[MaterialFragment]
+):
     if not material_fragments:
         return
 
-    stmt = insert(MaterialFragmentModel).values([m.model_dump() for m in material_fragments])
+    stmt = insert(MaterialFragmentModel).values(
+        [m.model_dump(mode="json") for m in material_fragments]
+    )
 
     immutable_columns = {"material_id", "fragment_order_id"}
     updates = {
@@ -82,5 +86,8 @@ async def upsert_material_fragments(session: AsyncSession, material_fragments: l
         if column not in immutable_columns
     }
 
-    stmt = stmt.on_conflict_do_update(index_elements=[MaterialFragmentModel.material_id, MaterialFragmentModel.fragment_order], set_=updates)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[MaterialFragmentModel.material_id, MaterialFragmentModel.fragment_order],
+        set_=updates,
+    )
     await session.execute(stmt)
