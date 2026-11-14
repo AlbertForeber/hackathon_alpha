@@ -12,14 +12,6 @@ MAX_TOKENS = 1024  # брать бы из докера
 ALFA_RE = re.compile(r"alfa|альфа", re.IGNORECASE)
 PROMO_LABELS = {"new", "популярное", "актуальное"}
 
-TEXT_KEYS_BY_TYPE = {
-    0: ("title", "description", "text"),
-    2: ("title", "description"),
-    3: ("text",),
-    4: ("title",),
-    13: ("title", "text"),
-}
-
 def process_outline_points(points: list[OutlinePoint | CourseOutlineNode]):
     outline = []
     for point in points:
@@ -143,8 +135,8 @@ def fit_embedding_texts(
     return result
 ## fragments
 
-def build_article_fragment_embedding_text(
-    texts: Iterable[tuple[str, ContentBlock]],
+def build_fragment_embedding_text(
+    texts: Iterable[tuple[str, ContentBlock|OutlinePoint| CourseOutlineNode]],
     tokenizer,
     max_tokens = MAX_TOKENS
 )-> list[dict]:
@@ -203,19 +195,11 @@ def build_article_fragment_embedding_text(
 
     return fragments
 
-
-    
-    
-
 def process_params_json(params: str | None,
                         type_raw: int) -> str:
     
     if not params or not params.strip():
         return ""
-
-    if type_raw not in TEXT_KEYS_BY_TYPE:
-        if   type_raw not in {1, 7}:
-            return ""
     
     info = json.loads(params)
 
@@ -295,9 +279,9 @@ def process_params_json(params: str | None,
     return "\n".join(parts)
 
 
-def iter_article_block_text(
+def iter_article_and_document_block_text(
         blocks: Iterable[ContentBlock],
-) -> Iterator[str]:
+) -> Iterator[tuple[str, ContentBlock]]:
     for block in blocks:
         if  block.type_raw ==8:
             continue
@@ -306,7 +290,7 @@ def iter_article_block_text(
         params_text = process_params_json(
             block.params_raw,
             block.type_raw,
-        )
+        ) 
 
         text = " ".join(
             part
@@ -317,6 +301,89 @@ def iter_article_block_text(
         if text:
             yield text, block
 
+def iter_webinar_block_text(
+        blocks: Iterable[OutlinePoint]
+)-> Iterator[tuple[str, OutlinePoint]]:
+    for block in blocks:
+        parts = []
+        if block.title:
+            parts.append(f"Подтема: {clean_text(block.title)}.")
+        if block.is_main:
+                parts.append(f"Основная тема!")
+        if block.text:
+            parts.append(f"Описание подтемы: {clean_text(block.text)}.")
+
+        full_text = ' '.join(parts)
+        if full_text:
+            yield full_text, block
+        
+def iter_podcast_block_text(
+    blocks: Iterable[OutlinePoint]
+)-> Iterator[tuple[str, OutlinePoint]]:
+    for block in blocks:
+        parts = []
+        if block.title:
+            parts.append(f"Подтема: {clean_text(block.title)}.")
+        if block.is_main:
+            parts.append(f"Основная тема!")
+        if block.text:
+            parts.append(f"Описание: {clean_text(block.text)}")
+
+        full_text = ' '.join(parts)
+        if full_text:
+            yield full_text, block
+
+def iter_course_block_text(
+        blocks: Iterable[CourseOutlineNode]
+)-> Iterator[tuple[str, CourseOutlineNode]]:
+    """CourseLessonBindings используется для создания фрагментов курса"""
+    for block in blocks:
+        part = []
+        if block.title:
+            part.append(f"Подтема: {block.title}.")
+        if block.text:
+            part.append(f"Описание: {block.text}.")
+        full_text = ' '.join(part)
+
+        yield full_text, block
+
+def iter_glossary_block_text(blocks: Iterable[ContentBlock]
+)-> Iterator[tuple[str, ContentBlock]]:
+
+    for block in blocks:
+        html_text = clean_text(block.html)
+        params_text = process_params_json(
+            block.params_raw,
+            block.type_raw,
+        ) 
+
+        full_text = " ".join(
+            part
+            for part in (html_text, params_text)
+            if part
+        )
+
+        if full_text:
+            yield full_text, block
+
+def iter_calculator_block_text(blocks: Iterable[ContentBlock]
+)-> Iterator[tuple[str, ContentBlock]]:
+
+    for block in blocks:
+        html_text = clean_text(block.html)
+        params_text = process_params_json(
+            block.params_raw,
+            block.type_raw,
+        ) 
+
+        full_text = " ".join(
+            part
+            for part in (html_text, params_text)
+            if part
+        )
+
+        if full_text:
+            yield full_text, block
 
 ### material
 def build_material_embedding_text(

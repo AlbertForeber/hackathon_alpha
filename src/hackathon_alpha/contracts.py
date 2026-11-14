@@ -311,7 +311,6 @@ class CourseSource(SourceEntity):
     source_type: Literal["courses"] = source_field("courses")
     description_additional: str | None = None
     target_raw: str | None = None
-    content_blocks: list[ContentBlock] = Field(default_factory=list)
     outline: list[CourseOutlineNode] = Field(default_factory=list)
     course_info: list[CourseInfoPoint] = Field(default_factory=list)
     faq: list[CourseQuestion] = Field(default_factory=list)
