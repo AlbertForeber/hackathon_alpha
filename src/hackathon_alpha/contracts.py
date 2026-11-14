@@ -465,7 +465,6 @@ class Material(Identity):
 
 
 class MaterialFragment(DTO):
-    fragment_id: int = Field(ge=1)
     material_id: str
     fragment_order: int = Field(ge=0)
     text: str

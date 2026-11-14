@@ -113,8 +113,8 @@ FROM enrollments e
 LEFT JOIN curriculum_counts c ON c.course_id = e."CourseId"
 LEFT JOIN lesson_progress p ON p.course_user_id = e."Id";
 
-CREATE OR REPLACE VIEW reco.course_source
-WITH (security_invoker = true) AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS reco.course_source AS
+
 WITH taxonomy AS (
     SELECT l."ContentSettingsId" AS settings_id, 'topic'::text AS kind,
            t."Id" AS id, t."Title" AS title, l."Order" AS sort_order
