@@ -1,4 +1,7 @@
 from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert
+
+from hackathon_alpha.repository.models import UserExpertise
 
 USER_EXPERTISE_SOURCE_SQK = """
 WITH completed_courses AS (
@@ -66,31 +69,47 @@ async def get_user_expertise_source(session):
 
 
 async def replace_user_expertise(session, rows):
-    await session.execute(text("DELETE FROM reco.user_taxonomy_expertise"))
-
     if not rows:
         return
 
-    statement = text("""INSERT INTO reco.user_taxonomy_expertise (
-            user_id,
-            taxonomy_type,
-            taxonomy_id,
-            completed_course_count,
-            expertise_score,
-            expertise_flag
-        )
-        VALUES (
-            CAST(:user_id AS uuid),
-            :taxonomy_type,
-            CAST(:taxonomy_id AS uuid),
-            :completed_course_count,
-            :expertise_score,
-            :expertise_flag
-        )
-    """)
+    # statement = text("""INSERT INTO reco.user_taxonomy_expertise (
+    #         user_id,
+    #         taxonomy_type,
+    #         taxonomy_id,
+    #         completed_course_count,
+    #         expertise_score,
+    #         expertise_flag
+    #     )
+    #     VALUES (
+    #         CAST(:user_id AS uuid),
+    #         :taxonomy_type,
+    #         CAST(:taxonomy_id AS uuid),
+    #         :completed_course_count,
+    #         :expertise_score,
+    #         :expertise_flag
+    #     )
+    # """)
+
+    immutable_columns = {"user_id", "taxonomy_type", "taxonomy_id"}
 
     for offset in range(0, len(rows), 1000):
-        await session.execute(statement, rows[offset : offset + 1000])
+        stmt = insert(UserExpertise).values(rows[offset : offset + 1000])
+        updates = {
+            column.name: stmt.excluded[column.name]
+            for column in UserExpertise.__table__.columns
+            if column.name not in immutable_columns
+        }
+
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[
+                UserExpertise.user_id,
+                UserExpertise.taxonomy_type,
+                UserExpertise.taxonomy_id,
+            ],
+            set_=updates,
+        )
+
+        await session.execute(stmt)
 
 
 async def get_user_expertise(session, user_id):

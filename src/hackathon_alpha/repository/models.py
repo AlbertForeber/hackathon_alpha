@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
-from pgvector.sqlalchemy import VECTOR
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import UUID, CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -58,7 +58,7 @@ class MaterialModel(Base):
 
     embedding_text: Mapped[str | None]
     embedding: Mapped[list[float] | None] = mapped_column(
-        VECTOR()
+        Vector()
     )  # VECTOR(n) - т.е. без фиксированной размерности
     embedding_model: Mapped[str | None]
     preparation_version: Mapped[str | None]
@@ -82,10 +82,35 @@ class MaterialFragmentModel(Base):
     )
 
     text: Mapped[str]
-    embedding: Mapped[list[float] | None] = mapped_column(VECTOR())
+    embedding: Mapped[list[float] | None] = mapped_column(Vector())
     embedding_model: Mapped[str | None]
 
     preparation_version: Mapped[str | None]
     text_hash: Mapped[str | None]
 
     source_refs: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+
+
+class UserExpertise(Base):
+    __tablename__ = "user_taxonomy_expertise"
+    __table_args__ = {"schema": APP_SCHEMA_NAME}
+
+    user_id: Mapped[str] = mapped_column(UUID, primary_key=True)
+    taxonomy_type: Mapped[Literal["topic", "tag"]] = mapped_column(
+        String(10),
+        CheckConstraint("taxonomy_type IN ('topic', 'tag')"),
+        primary_key=True,
+    )
+    taxonomy_id: Mapped[str] = mapped_column(UUID, primary_key=True)
+
+    completed_course_count: Mapped[int] = mapped_column(
+        CheckConstraint("completed_course_count > 0")
+    )
+
+    expertise_score: Mapped[float | None] = mapped_column(
+        CheckConstraint("expertise_score BETWEEN 0 AND 1")
+    )
+
+    expertise_flag: Mapped[int] = mapped_column(
+        CheckConstraint("expertise_flag IN (-1, 0, 1)"), server_default="0"
+    )
