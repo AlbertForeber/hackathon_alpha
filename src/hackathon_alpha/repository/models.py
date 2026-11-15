@@ -63,6 +63,7 @@ class MaterialModel(Base):
     embedding_model: Mapped[str | None]
     preparation_version: Mapped[str | None]
     text_hash: Mapped[str | None]
+    complexity_score: Mapped[float | None]
 
 
 class MaterialFragmentModel(Base):

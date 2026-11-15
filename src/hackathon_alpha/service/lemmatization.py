@@ -17,7 +17,7 @@ from ..utils.personalization_formulas import (
     unique_term_count,
 )
 
-GLOSSARY_PATH = str(Path(__file__).resolve().parents[1] / "data" / "glossary.parquet")
+GLOSSARY_PATH = str(Path(__file__).resolve().parents[1] / "files" / "glossary.parquet")
 
 
 CONST_U: float = 16.00  # TODO docker
