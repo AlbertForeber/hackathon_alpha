@@ -150,7 +150,7 @@ async def create_embeddings_for_mats(
         for mat, embedding in zip(batch, mat_embds, strict=True):
             mat.embedding = embedding
 
-    for s_ind in range(len(mat_frags)):
+    for s_ind in range(0, len(mat_frags), batch_size):
         frag_batch = mat_frags[s_ind : s_ind + batch_size]
         mat_frag_texts = [mat_frag.text for mat_frag in frag_batch]
 
