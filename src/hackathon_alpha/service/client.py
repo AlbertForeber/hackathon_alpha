@@ -22,5 +22,17 @@ class MainSystemClient:
     async def close(self) -> None:
         await self.client.aclose()
 
+    # то, что я хочу проверить
+    async def build_plans(
+        self,
+        materials: dict[str, list[str]],
+    ) -> dict[str, list[dict]]:
+        response = await self.client.post(
+            "/build_plans",
+            json=materials,
+        )
+        response.raise_for_status()
+        return response.json()
+
 
 main_system_client = MainSystemClient()

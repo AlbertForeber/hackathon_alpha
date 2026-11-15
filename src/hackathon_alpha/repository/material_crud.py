@@ -41,7 +41,7 @@ async def get_fragment_text_hashes_by_ids(
     if not ids:
         return {}
 
-    query = text(q.format(table_name=APP_SCHEMA_NAME + ".material_fragments"))
+    query = text(qp.format(table_name=APP_SCHEMA_NAME + ".material_fragments"))
     result = await session.execute(query, {"ids": ids})
 
     ret = defaultdict(dict)
