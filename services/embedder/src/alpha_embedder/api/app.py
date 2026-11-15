@@ -30,10 +30,10 @@ app = FastAPI(lifespan=lifespan)
 async def fit_texts(
     model: Annotated[EmbeddingModel, Depends(get_embedding_model)], texts: list[str] = Body()
 ) -> list[tuple[str, bool]]:
+    res = model.prepare_documents(texts)
 
-    # TODO убрать
-    logger.info("Received %d texts for fitting", len(texts))
-    return model.prepare_documents(texts)
+    logger.info("Processed %d texts during fitting", len(res))
+    return res
 
 
 @app.post("/build_plan")
@@ -41,8 +41,6 @@ async def build_plan(
     model: Annotated[EmbeddingModel, Depends(get_embedding_model)], block_texts: list[str] = Body()
 ) -> list[dict]:
 
-    # TODO убрать
-    logger.info("Received %d block texts for plan creating", len(block_texts))
     return model.build_fragment_plan(block_texts)
 
 
@@ -52,10 +50,16 @@ def build_plans(
     model: Annotated[EmbeddingModel, Depends(get_embedding_model)],
     materials: dict[str, list[str]] = Body(),
 ) -> dict[str, list[dict]]:
-    return {
-        material_id: model.build_fragment_plan(block_texts)
-        for material_id, block_texts in materials.items()
-    }
+
+    res = {}
+    total_frags = 0
+
+    for material_id, block_texts in materials.items():
+        res[material_id] = model.build_fragment_plan(block_texts)
+        total_frags += len(block_texts)
+
+    logger.info("Processed %d block texts during plan creating", total_frags)
+    return res
 
 
 @app.get("/health")

@@ -1,7 +1,5 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
-CREATE SCHEMA IF NOT EXISTS reco;
-
 CREATE TABLE IF NOT EXISTS reco.materials (
     material_id text PRIMARY KEY,
     source_type text NOT NULL,
@@ -32,6 +30,9 @@ CREATE TABLE IF NOT EXISTS reco.materials (
     embedding_model text,
     preparation_version text,
     text_hash text,
+
+    complexity_score DOUBLE PRECISION CHECK (complexity_score BETWEEN 0 AND 1),
+    complexity_percentile DOUBLE PRECISION CHECK (complexity_percentile BETWEEN 0 AND 1),
 
     UNIQUE (source_type, source_id)
 );
@@ -69,3 +70,13 @@ CREATE TABLE IF NOT EXISTS reco.material_fragments (
 
 CREATE INDEX IF NOT EXISTS material_fragment_material_order_idx
     ON reco.material_fragments (material_id, fragment_order);
+
+CREATE TABLE IF NOT EXISTS reco.material_update_log(
+    id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    source_type VARCHAR(50) NOT NULL CHECK 
+        (source_type IN ('articles', 'glossary', 'documents', 'calculators', 'webinars', 'podcasts', 'courses')),
+    n_updated BIGINT NOT NULL CHECK (n_updated >= 0)
+);
+
+CREATE INDEX material_update_log_created_at_idx ON reco.material_update_log(source_type, created_at);
