@@ -11,13 +11,7 @@ from uuid import UUID
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 SourceType = Literal[
-    "courses",
-    "articles",
-    "webinars",
-    "podcasts",
-    "documents",
-    "glossary",
-    "calculators"
+    "courses", "articles", "webinars", "podcasts", "documents", "glossary", "calculators"
 ]
 
 
@@ -462,6 +456,7 @@ class Material(Identity):
     embedding_model: str | None = None
     preparation_version: str
     text_hash: str
+    complexity_score: float | None = Field(default=None, ge=0, le=1)
 
 
 class MaterialFragment(DTO):

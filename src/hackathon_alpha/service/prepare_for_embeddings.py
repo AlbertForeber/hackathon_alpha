@@ -2,7 +2,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 
-from ..contracts import ContentBlock, CourseOutlineNode, Label, OutlinePoint, SourceRef
+from ..contracts import ContentBlock, CourseOutlineNode, Label, OutlinePoint
 from ..normalization_base import clean_text
 from .client import main_system_client
 
@@ -31,18 +31,6 @@ def process_outline_points(points: list[OutlinePoint | CourseOutlineNode]):
     return "\n".join(outline)
 
 
-# TODO не нужен
-# def _rollback_to_punctuation(text: str, end: int) -> str:
-#     last_end = 0
-
-#     for match in PUNCT.finditer(text):
-#         if match.end() > end:
-#             break
-#         last_end = match.end()
-
-#     return text[:last_end].rstrip()
-
-
 def extract_title(items: list[Label], is_industry_label=False):
     if not items:
         return []
@@ -60,179 +48,6 @@ def extract_title(items: list[Label], is_industry_label=False):
 
             titles.append("Альфа-Банк" if ALFA_RE.search(item.title) else item.title)
     return titles
-
-
-# TODO не нуджен
-# def fit_embedding_texts(
-#     texts: list[str],
-#     tokenizer,
-#     max_tokens: int = MAX_TOKENS,
-# ) -> list[tuple[str, bool]]:
-
-#     # tokenizer = get_embedding_model().embedding_model
-#     # я сделал отдельный доступ к токенизатору через поле класса
-#     if not texts:
-#         return []
-
-#     budget = max_tokens - tokenizer.num_special_tokens_to_add(pair=False)
-#     if budget < 1:
-#         raise ValueError("Лимит слишком мал")
-
-#     def tokenize(batch, special):
-#         return tokenizer(
-#             batch,
-#             add_special_tokens=special,
-#             padding=False,
-#             truncation=False,
-#             return_attention_mask=False,
-#             return_token_type_ids=False,
-#         )["input_ids"]
-
-#     result = [(text, False) for text in texts]
-#     pending = []
-
-#     # Один вызов токенизатора для всей порции.
-#     for index, ids in enumerate(tokenize(texts, False)):
-#         if len(ids) <= budget:
-#             continue
-
-#         prefix = tokenizer.decode(
-#             ids[:budget],
-#             skip_special_tokens=False,
-#             clean_up_tokenization_spaces=False,
-#         )
-#         shortened = _rollback_to_punctuation(texts[index], len(prefix))
-
-#         if not shortened:
-#             raise ValueError(f"Текст {index}: в лимите нет границы обрезки")
-
-#         result[index] = (shortened, True)
-#         pending.append(index)
-
-#     # Проверяем только сокращённые тексты, тоже пакетно.
-#     while pending:
-#         checked = tokenize(
-#             [result[index][0] for index in pending],
-#             True,
-#         )
-#         retry = []
-
-#         for index, ids in zip(pending, checked, strict=True):
-#             if len(ids) <= max_tokens:
-#                 continue
-
-#             shortened = _rollback_to_punctuation(
-#                 texts[index],
-#                 len(result[index][0]) - 1,
-#             )
-#             if not shortened:
-#                 raise ValueError(f"Текст {index}: в лимите нет границы обрезки")
-
-#             result[index] = (shortened, True)
-#             retry.append(index)
-
-#         pending = retry
-
-#     return result
-
-
-## fragments
-
-# TODO убрать
-# def build_fragment_embedding_text(
-#     texts: Iterable[tuple[str, ContentBlock|OutlinePoint| CourseOutlineNode]],
-#     tokenizer,
-#     max_tokens = MAX_TOKENS
-# )-> list[dict]:
-#     def fits(text: str)->bool:
-#         ids = tokenizer.encode(
-#             text, add_special_tokens = True,
-#             truncation=False
-#         )
-#         return len(ids)<=max_tokens
-
-#     fragments = []
-#     cur = ""
-#     cur_refs: list[SourceRef] = []
-#     order = 0
-
-#     for block_text, block in texts:
-#         block_text = block_text.strip()
-
-#         if not block_text:
-#             continue
-
-#         candidate = (cur + "\n" + block_text if cur else block_text)
-
-#         if fits(candidate):
-#             cur = candidate
-#             cur_refs.extend(block.source_refs)
-#             continue
-
-#         if cur:
-#             fragments.append({
-#                 "text": cur,
-#                 "source_refs": cur_refs.copy(),
-#                 "fragment_order": order,
-#             })
-#             order+=1
-#             cur = ""
-#             cur_refs = []
-
-#         if not fits(block_text):
-#             block_text, _ = fit_embedding_texts(
-#                 [block_text],
-#                 tokenizer=tokenizer,
-#                 max_tokens=max_tokens,
-#             )[0]
-
-#         cur = block_text
-#         cur_refs = list(block.source_refs)
-
-
-#     if cur:
-#         fragments.append({
-#             "text": cur,
-#             "source_refs": cur_refs.copy(),
-#             "fragment_order":order
-#         })
-
-
-#     return fragments
-
-
-# если все то, то удалить TODO
-async def build_fragment_embedding_text(
-    texts: Iterable[tuple[str, ContentBlock | OutlinePoint | CourseOutlineNode]],
-) -> list[dict]:
-    # 1) локальная предобработка — индексы стабильны относительно этого списка
-    cleaned: list[tuple[str, object]] = []
-    for block_text, block in texts:
-        block_text = block_text.strip()
-        if not block_text:
-            continue
-        cleaned.append((block_text, block))
-
-    if not cleaned:
-        return []
-
-    # 2) один RPC — вся токенизация, группировка и обрезка
-    plan = await main_system_client.build_plan(block_texts=[t for t, _ in cleaned])
-
-    # 3) восстановление source_refs по индексам
-    fragments = []
-    for order, frag in enumerate(plan):
-        refs: list[SourceRef] = []
-        for idx in frag["block_indexes"]:
-            refs.extend(cleaned[idx][1].source_refs)
-        fragments.append(
-            {
-                "text": frag["text"],
-                "source_refs": refs,
-                "fragment_order": order,
-            }
-        )
-    return fragments
 
 
 # если все ок, то это оставить
@@ -292,8 +107,9 @@ def process_params_json(params: str | None, type_raw: int) -> str:
     parts = []
 
     def add_field(label: str, value):
+
         if not isinstance(value, str):
-            return
+            return ""
 
         text = clean_text(value)
         if text:
@@ -353,7 +169,7 @@ def process_params_json(params: str | None, type_raw: int) -> str:
     return "\n".join(parts)
 
 
-def iter_webinar_block_text(
+def iter_podcast_and_webinar_block_text(
     blocks: Iterable[OutlinePoint],
 ) -> tuple[list[str], list[OutlinePoint]]:
     texts = []
@@ -376,34 +192,6 @@ def iter_webinar_block_text(
 
         if text:
             parts.append(f"Описание подтемы: {text}")
-
-        texts.append("\n".join(parts))
-        selected_blocks.append(block)
-
-    return texts, selected_blocks
-
-
-def iter_podcast_block_text(
-    blocks: Iterable[OutlinePoint],
-) -> tuple[list[str], list[OutlinePoint]]:
-    texts = []
-    selected_blocks = []
-
-    for block in blocks:
-        title = clean_text(block.title)
-        text = clean_text(block.text)
-
-        if not title and not text:
-            continue
-
-        parts = []
-
-        if title:
-            parts.append(f"Подтема: {title}.")
-        if block.is_main:
-            parts.append("Основная тема!")
-        if text:
-            parts.append(f"Описание: {text}")
 
         texts.append("\n".join(parts))
         selected_blocks.append(block)
@@ -468,6 +256,7 @@ def iter_conten_blocks_block_text(
         if full_text.strip():
             texts.append(" ".join(part for part in (html_text, params_text) if part))
             selected_blocks.append(block)
+
     return texts, selected_blocks
 
 
