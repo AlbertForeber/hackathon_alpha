@@ -1,5 +1,6 @@
 """Reusable recommendation scoring formulas."""
 
+from .expert_person_formulas import boost_penalty_for_expertise
 from .personalization_formulas import (
     apply_difficulty_fit,
     center_complexity_percentile,
@@ -38,4 +39,5 @@ __all__ = [
     "term_density",
     "term_occurrence_count",
     "unique_term_count",
+    "boost_penalty_for_expertise",
 ]
