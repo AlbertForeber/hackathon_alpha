@@ -6,7 +6,7 @@ from uuid import UUID
 from hackathon_alpha.const import SOURCE_BINDINGS, SourceTypeEnum
 from hackathon_alpha.contracts import Material, MaterialFragment
 from hackathon_alpha.repository.db.engine import sessionLocal
-from hackathon_alpha.repository.log_crud import get_last_entity_update
+from hackathon_alpha.repository.log_crud import add_log, get_last_entity_update
 from hackathon_alpha.repository.material_crud import (
     get_fragment_text_hashes_by_ids,
     get_text_hashes_by_ids,
@@ -64,7 +64,7 @@ async def run_refresh():
     for source_type in SourceTypeEnum:
         started = perf_counter()
         after_id = None
-        n_update = 0
+        n_updated = 0
 
         async with sessionLocal() as session:
             try:
@@ -78,13 +78,14 @@ async def run_refresh():
                 )
                 continue
 
-        while True:
-            async with sessionLocal() as session:
+        async with sessionLocal() as session:
+            while True:
                 try:
                     last_update = await get_last_entity_update(session, source_type)
                     entities = await get_entities_batch(source_type, session, last_update, after_id)
 
                     if not entities:
+                        await add_log(session, source_type, n_updated)
                         break
 
                     source_type_class = SOURCE_BINDINGS[source_type][1]
@@ -111,9 +112,8 @@ async def run_refresh():
                     await upsert_material_fragments(session, fraq_to_emb + fraq_to_ups)
 
                     after_id = entities[-1].source_id
-                    n_update += len(entities)
+                    n_updated += len(entities)
 
-                    await session.commit()
                     process_demo(entities, materials_hashes, fragment_material_hashes, source_type)
                 except Exception:
                     await session.rollback()
@@ -123,13 +123,15 @@ async def run_refresh():
                         after_id,
                     )
                     break
-        elapsed = perf_counter() - started
-        logger.info(
-            "Total succesfully processed entities '%s': %d. Time elapsed: %.3f seconds",
-            source_type,
-            n_update,
-            elapsed,
-        )
+            await session.commit()
+
+            elapsed = perf_counter() - started
+            logger.info(
+                "Total succesfully processed entities '%s': %d. Time elapsed: %.3f seconds",
+                source_type,
+                n_updated,
+                elapsed,
+            )
 
     en_elapsed = perf_counter() - en_started
     logger.info("Refresh job finished. Time elapsed: %.3f seconds", en_elapsed)
