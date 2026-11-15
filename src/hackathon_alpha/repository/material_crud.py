@@ -83,7 +83,7 @@ async def upsert_material_fragments(
     updates = {
         column.name: stmt.excluded[column.name]
         for column in MaterialFragmentModel.__table__.columns
-        if column not in immutable_columns
+        if column.name not in immutable_columns
     }
 
     stmt = stmt.on_conflict_do_update(
