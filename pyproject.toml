@@ -19,6 +19,8 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.1.8",
     "uvicorn[standart]>=0.54.0",
     "httpx>=0.28.1",
+    "pymorphy3>=2.0.6",
+    "pyarrow>=26.0.1",
 ]
 
 [build-system]

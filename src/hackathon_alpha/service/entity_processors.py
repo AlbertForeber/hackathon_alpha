@@ -5,6 +5,7 @@ Transforming entities to material
 """
 
 from hashlib import sha256
+from itertools import chain
 
 from hackathon_alpha.const import SourceTypeEnum
 
@@ -24,6 +25,7 @@ from ..contracts import (
 )
 from ..normalization_base import build_non_duplicate_text, clean_text
 from .client import main_system_client
+from .lemmatization import calculate_complexity, get_term_counter
 from .prepare_for_embeddings import (
     build_fragment_embedding_text_bacth,
     # build_fragment_embedding_text,
@@ -31,8 +33,7 @@ from .prepare_for_embeddings import (
     extract_title,
     iter_conten_blocks_block_text,
     iter_course_block_text,
-    iter_podcast_block_text,
-    iter_webinar_block_text,
+    iter_podcast_and_webinar_block_text,
     process_outline_points,
 )
 
@@ -42,10 +43,15 @@ EMBEDDING_MODEL = "model"  # TODO docker
 
 #### for all
 def create_materials(
-    drafts: list, fitted: list, material_hashes: dict[str, str]
+    drafts: list,
+    fitted: list,
+    material_hashes: dict[str, str],
+    targets_by_id: dict[str, Material | dict] | None = None,
 ) -> tuple[list[Material], list[dict]]:
+
     embed_materials = []
     simple_update_materials = []
+
     for draft, (text, shortened) in zip(drafts, fitted, strict=True):
         text_hashed = sha256(text.encode("utf-8")).hexdigest()
 
@@ -59,13 +65,20 @@ def create_materials(
         draft["quality_flags"] = flags
 
         if text_hashed == material_hashes.get(draft["material_id"]):
-            simple_update_materials.append(
-                Material(**draft).model_dump(
-                    exclude={"embedding", "embedding_model"},
-                )
+            target = Material(**draft).model_dump(
+                exclude={
+                    "embedding",
+                    "embedding_model",
+                    "complexity_score",
+                },
             )
+            simple_update_materials.append(target)
         else:
-            embed_materials.append(Material(**draft))
+            target = Material(**draft)
+            embed_materials.append(target)
+
+        if targets_by_id is not None:
+            targets_by_id[draft["material_id"]] = target
 
     return (embed_materials, simple_update_materials)
 
@@ -258,6 +271,8 @@ async def transform_articles_to_material(
     possible_fragments_texts = {}
     possible_fragmnets_blocks = {}
 
+    targets_by_id = {}
+
     for article in articles:
         draft = article_to_dictionary(article)
         drafts.append(draft)
@@ -275,12 +290,44 @@ async def transform_articles_to_material(
 
     # обновляем материалы, и делим на те, которым надо эмббединг изменить,
     #  и у кого простые изменения, не повлиявшие на text_hash
-    embed_materials, simple_update_materials = create_materials(drafts, fitted, material_hashes)
+    embed_materials, simple_update_materials = create_materials(
+        drafts, fitted, material_hashes, targets_by_id=targets_by_id
+    )
 
     # изменения фрагментов, на удаляемые и изменяемые
     res_fragments, simple_update_fragments, del_fragments = create_fragments(
         drafts_fragments, fragment_hashes
     )
+
+    if del_fragments or embed_materials or res_fragments:
+        changed_ids = {m.material_id for m in embed_materials}
+        changed_ids.update(f.material_id for f in res_fragments)
+        changed_ids.update(mid for mid, _ in del_fragments)
+
+        counter = get_term_counter()
+
+        for material_id in changed_ids:
+            target = targets_by_id[material_id]
+
+            if isinstance(target, dict):
+                title = target.get("title")
+                description = target.get("description")
+            else:
+                title = target.title
+                description = target.description
+
+            parts = chain(
+                (clean_text(title), clean_text(description)),
+                possible_fragments_texts[material_id],
+            )
+
+            features = counter.measure(parts)
+            score = calculate_complexity(features)
+
+            if isinstance(target, dict):
+                target["complexity_score"] = score
+            else:
+                target.complexity_score = score
 
     return (
         embed_materials,
@@ -367,7 +414,8 @@ async def transform_webinars_to_material(
     drafts = []
     texts = []
 
-    # drafts_fragments = {}
+    targets_by_id = {}
+
     possible_fragments_texts = {}
     possible_fragmnets_blocks = {}
 
@@ -376,28 +424,56 @@ async def transform_webinars_to_material(
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
-        # обработка фрагментов WebInfoBindings
-        # сохранение их с embed texts
-        # fragment_texts = await build_fragment_embedding_text(
-        #     texts=iter_webinar_block_text(web.outline)
-        # )
         (
             possible_fragments_texts[draft["material_id"]],
             possible_fragmnets_blocks[draft["material_id"]],
-        ) = iter_webinar_block_text(web.outline)
-        # drafts_fragments[draft["material_id"]] = fragment_texts
+        ) = iter_podcast_and_webinar_block_text(web.outline)
 
     drafts_fragments = await build_fragment_embedding_text_bacth(
         possible_fragments_texts, possible_fragmnets_blocks
     )
     fitted = await main_system_client.fit_texts(texts)
 
-    embed_materials, simple_update_materials = create_materials(drafts, fitted, material_hashes)
+    embed_materials, simple_update_materials = create_materials(
+        drafts, fitted, material_hashes, targets_by_id=targets_by_id
+    )
 
     # фрагменты: просто изменяется, изменения с эмбеддингом, удалить
     res_fragments, simple_update_fragments, del_fragments = create_fragments(
         drafts_fragments, fragment_hashes
     )
+
+    if embed_materials or del_fragments or res_fragments:
+        # вебинар изменяться не должны, поэтому будут те, у кого просто не было еще оценки
+        # то есть новодобавленные - три проверки на робастность
+        changed_ids = {m.material_id for m in embed_materials}
+        changed_ids.update(f.material_id for f in res_fragments)
+        changed_ids.update(mid for mid, _ in del_fragments)
+
+        counter = get_term_counter()
+
+        for material_id in changed_ids:
+            target = targets_by_id[material_id]
+
+            if isinstance(target, dict):
+                title = target.get("title")
+                description = target.get("description")
+            else:
+                title = target.title
+                description = target.description
+
+            parts = chain(
+                (clean_text(title), clean_text(description)), possible_fragments_texts[material_id]
+            )
+
+            features = counter.measure(parts)
+            score = calculate_complexity(features)
+
+            if isinstance(target, dict):
+                target["complexity_score"] = score
+            else:
+                target.complexity_score = score
+
     return (
         embed_materials,
         simple_update_materials,
@@ -494,6 +570,8 @@ async def transform_podcasts_to_material(
     possible_fragments_texts = {}
     possible_fragmnets_blocks = {}
 
+    targets_by_id = {}
+
     for podcast in podcasts:
         draft = podcast_to_dictionary(podcast)
         drafts.append(draft)
@@ -502,7 +580,7 @@ async def transform_podcasts_to_material(
         (
             possible_fragments_texts[draft["material_id"]],
             possible_fragmnets_blocks[draft["material_id"]],
-        ) = iter_podcast_block_text(podcast.content_blocks)
+        ) = iter_podcast_and_webinar_block_text(podcast.content_blocks)
 
     fitted = await main_system_client.fit_texts(texts)
     drafts_fragments = await build_fragment_embedding_text_bacth(
@@ -511,12 +589,45 @@ async def transform_podcasts_to_material(
 
     # обновляем материалы, и делим на те, которым надо эмббединг изменить,
     #  и у кого простые изменения, не повлиявшие на text_hash
-    embed_materials, simple_update_materials = create_materials(drafts, fitted, material_hashes)
+    embed_materials, simple_update_materials = create_materials(
+        drafts, fitted, material_hashes, targets_by_id=targets_by_id
+    )
 
     # изменения фрагментов, на удаляемые и изменяемые
     res_fragments, simple_update_fragments, del_fragments = create_fragments(
         drafts_fragments, fragment_hashes
     )
+
+    if embed_materials or del_fragments or res_fragments:
+        # подкаст изметься не должны, поэтому будут те, у кого просто не было еще оценки
+        # то есть новодобавленные - три проверки на робастность
+        changed_ids = {m.material_id for m in embed_materials}
+        changed_ids.update(f.material_id for f in res_fragments)
+        changed_ids.update(mid for mid, _ in del_fragments)
+
+        counter = get_term_counter()
+
+        for material_id in changed_ids:
+            target = targets_by_id[material_id]
+
+            if isinstance(target, dict):
+                title = target.get("title")
+                description = target.get("description")
+            else:
+                title = target.title
+                description = target.description
+
+            parts = chain(
+                (clean_text(title), clean_text(description)), possible_fragments_texts[material_id]
+            )
+
+            features = counter.measure(parts)
+            score = calculate_complexity(features)
+
+            if isinstance(target, dict):
+                target["complexity_score"] = score
+            else:
+                target.complexity_score = score
 
     return (
         embed_materials,
@@ -613,6 +724,8 @@ async def transform_documents_to_material(
     possible_fragments_texts = {}
     possible_fragmnets_blocks = {}
 
+    targets_by_id = {}
+
     for doc in documents:
         draft = document_to_dictionary(doc)
         drafts.append(draft)
@@ -630,12 +743,45 @@ async def transform_documents_to_material(
 
     # обновляем материалы, и делим на те, которым надо эмббединг изменить,
     #  и у кого простые изменения, не повлиявшие на text_hash
-    embed_materials, simple_update_materials = create_materials(drafts, fitted, material_hashes)
+    embed_materials, simple_update_materials = create_materials(
+        drafts, fitted, material_hashes, targets_by_id=targets_by_id
+    )
 
     # изменения фрагментов, на удаляемые и изменяемые
     res_fragments, simple_update_fragments, del_fragments = create_fragments(
         drafts_fragments, fragment_hashes
     )
+
+    if embed_materials or del_fragments or res_fragments:
+        # документы изметься не должны, поэтому будут те, у кого просто не было еще оценки
+        # то есть новодобавленные - три проверки на робастность
+        changed_ids = {m.material_id for m in embed_materials}
+        changed_ids.update(f.material_id for f in res_fragments)
+        changed_ids.update(mid for mid, _ in del_fragments)
+
+        counter = get_term_counter()
+
+        for material_id in changed_ids:
+            target = targets_by_id[material_id]
+
+            if isinstance(target, dict):
+                title = target.get("title")
+                description = target.get("description")
+            else:
+                title = target.title
+                description = target.description
+
+            parts = chain(
+                (clean_text(title), clean_text(description)), possible_fragments_texts[material_id]
+            )
+
+            features = counter.measure(parts)
+            score = calculate_complexity(features)
+
+            if isinstance(target, dict):
+                target["complexity_score"] = score
+            else:
+                target.complexity_score = score
 
     return (
         embed_materials,
@@ -724,6 +870,8 @@ async def transform_course_to_material(
     possible_fragments_texts = {}
     possible_fragmnets_blocks = {}
 
+    targets_by_id = {}
+
     for course in courses:
         draft = course_to_dictionary(course)
         drafts.append(draft)
@@ -741,12 +889,43 @@ async def transform_course_to_material(
 
     # обновляем материалы, и делим на те, которым надо эмббединг изменить,
     #  и у кого простые изменения, не повлиявшие на text_hash
-    embed_materials, simple_update_materials = create_materials(drafts, fitted, material_hashes)
+    embed_materials, simple_update_materials = create_materials(
+        drafts, fitted, material_hashes, targets_by_id=targets_by_id
+    )
 
     # изменения фрагментов, на удаляемые и изменяемые
     res_fragments, simple_update_fragments, del_fragments = create_fragments(
         drafts_fragments, fragment_hashes
     )
+
+    if del_fragments or embed_materials or res_fragments:
+        changed_ids = {m.material_id for m in embed_materials}
+        changed_ids.update(f.material_id for f in res_fragments)
+        changed_ids.update(mid for mid, _ in del_fragments)
+
+        counter = get_term_counter()
+
+        for material_id in changed_ids:
+            target = targets_by_id[material_id]
+
+            if isinstance(target, dict):
+                title = target.get("title")
+                description = target.get("description")
+            else:
+                title = target.title
+                description = target.description
+
+            parts = chain(
+                (clean_text(title), clean_text(description)), possible_fragments_texts[material_id]
+            )
+
+            features = counter.measure(parts)
+            score = calculate_complexity(features)
+
+            if isinstance(target, dict):
+                target["complexity_score"] = score
+            else:
+                target.complexity_score = score
 
     return (
         embed_materials,
@@ -853,6 +1032,9 @@ async def transform_glossary_to_material(
 
     for gloss in glossaries:
         draft = glossary_to_dictionary(gloss)
+        # нет сложности
+        draft["complexity_score"] = 0.0
+
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
@@ -868,7 +1050,9 @@ async def transform_glossary_to_material(
 
     # обновляем материалы, и делим на те, которым надо эмббединг изменить,
     #  и у кого простые изменения, не повлиявшие на text_hash
-    embed_materials, simple_update_materials = create_materials(drafts, fitted, material_hashes)
+    embed_materials, simple_update_materials = create_materials(
+        drafts, fitted, material_hashes, targets_by_id=None
+    )
 
     # изменения фрагментов, на удаляемые и изменяемые
     res_fragments, simple_update_fragments, del_fragments = create_fragments(
@@ -974,6 +1158,9 @@ async def transform_calculator_to_material(
 
     for calc in calculators:
         draft = calculator_to_dictionary(calc)
+        # нет сложности
+        draft["complexity_score"] = 0.0
+
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
@@ -989,7 +1176,9 @@ async def transform_calculator_to_material(
 
     # обновляем материалы, и делим на те, которым надо эмббединг изменить,
     #  и у кого простые изменения, не повлиявшие на text_hash
-    embed_materials, simple_update_materials = create_materials(drafts, fitted, material_hashes)
+    embed_materials, simple_update_materials = create_materials(
+        drafts, fitted, material_hashes, targets_by_id=None
+    )
 
     # изменения фрагментов, на удаляемые и изменяемые
     res_fragments, simple_update_fragments, del_fragments = create_fragments(
