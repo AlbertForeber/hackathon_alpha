@@ -3,6 +3,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from itertools import count
+from time import perf_counter
 
 from fastapi import HTTPException
 
@@ -73,6 +74,7 @@ class EmbeddingWorker:
 
         while True:
             priority, seq, texts, mode, result_future = await self.__queue.get()
+            st = perf_counter()
             logger.debug("Processing job with seq: %d, priority: %d", seq, priority)
 
             try:
@@ -86,13 +88,22 @@ class EmbeddingWorker:
 
                 if not result_future.done():
                     result_future.set_exception(HTTPException(500, "Failed to create embeddings"))
-                    logger.debug("Queued job with seq: %d, priority: %d", seq, priority)
             else:
                 if not result_future.done():
                     result_future.set_result(vectors)
-                logger.debug(
-                    "Successfully proccessed job with seq: %d, priority: %d", seq, priority
-                )
+                    logger.debug(
+                        "Successfully proccessed job with seq: %d, priority: %d. Time elapsed: %.3f",
+                        seq,
+                        priority,
+                        perf_counter() - st,
+                    )
+                else:
+                    logger.warning(
+                        "Computed, but result discarded with seq: %d, priority: %d. Time elapsed: %.3f",
+                        seq,
+                        priority,
+                        perf_counter() - st,
+                    )
 
             finally:
                 self.__queue.task_done()
