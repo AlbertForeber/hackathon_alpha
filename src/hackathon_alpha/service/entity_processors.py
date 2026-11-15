@@ -275,7 +275,7 @@ async def transform_articles_to_material(
     embed_materials, simple_update_materials = create_materials(drafts, fitted, material_hashes)
 
     # изменения фрагментов, на удаляемые и изменяемые
-    res_fragments, del_fragments, simple_update_fragments = create_fragments(
+    res_fragments, simple_update_fragments, del_fragments = create_fragments(
         drafts_fragments, fragment_hashes
     )
 
@@ -486,7 +486,9 @@ async def transform_podcasts_to_material(
         drafts.append(draft)
         texts.append(draft["embedding_text"])
 
-        fragment_texts = iter_podcast_block_text(blocks=podcast.content_blocks)
+        fragment_texts = await build_fragment_embedding_text(
+            texts=iter_podcast_block_text(podcast.content_blocks)
+        )
         drafts_fragments[draft["material_id"]] = fragment_texts
 
     fitted = await main_system_client.fit_texts(texts)
