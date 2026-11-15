@@ -141,23 +141,23 @@ async def create_embeddings_for_mats(
     mats: list[Material], mat_frags: list[MaterialFragment], batch_size=50
 ):
 
-    for s_ind in range(len(mats)):
-        mat_texts = [mat.embedding_text for mat in mats[s_ind : s_ind + batch_size]]
+    for s_ind in range(0, len(mats), batch_size):
+        batch = mats[s_ind : s_ind + batch_size]
+        mat_texts = [mat.embedding_text for mat in batch]
+
         mat_embds = await main_system_client.create_embeddings_docs(mat_texts)
 
-        mx = max(s_ind + batch_size, len(mats))
-
-        for i in range(s_ind, mx):
-            mats[i].embedding = mat_embds[i]
+        for mat, embedding in zip(batch, mat_embds, strict=True):
+            mat.embedding = embedding
 
     for s_ind in range(len(mat_frags)):
-        mat_frag_texts = [mat_frag.text for mat_frag in mat_frags[s_ind : s_ind + batch_size]]
+        frag_batch = mat_frags[s_ind : s_ind + batch_size]
+        mat_frag_texts = [mat_frag.text for mat_frag in frag_batch]
+
         mat_frag_emds = await main_system_client.create_embeddings_docs(mat_frag_texts)
 
-        mx = max(s_ind + batch_size, len(mat_frags))
-
-        for i in range(s_ind, s_ind + batch_size):
-            mat_frags[i].embedding = mat_frag_emds[i]
+        for frag, embedding in zip(frag_batch, mat_frag_emds, strict=True):
+            frag.embedding = embedding
 
 
 def process_demo(ent, hashes, frag_hashes, source_type):

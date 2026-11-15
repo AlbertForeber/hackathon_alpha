@@ -49,6 +49,7 @@ class EmbeddingWorker:
         res_future: asyncio.Future[list[list[float]]] = asyncio.get_running_loop().create_future()
 
         try:
+            logger.debug("Queued job with seq: %d, priority: %d", seq, priority)
             self.__queue.put_nowait((priority, seq, texts, mode, res_future))
         except asyncio.QueueFull:
             raise HTTPException(503, "Queue is full")
@@ -57,6 +58,7 @@ class EmbeddingWorker:
             async with asyncio.timeout(120):
                 vectors = await res_future
         except TimeoutError:
+            logger.error("Timed out for job with seq: %d, priority: %d", seq, priority)
             raise HTTPException(504, "Embedding request timed out")
 
         return vectors
@@ -70,7 +72,8 @@ class EmbeddingWorker:
         loop = asyncio.get_running_loop()
 
         while True:
-            _, _, texts, mode, result_future = await self.__queue.get()
+            priority, seq, texts, mode, result_future = await self.__queue.get()
+            logger.debug("Processing job with seq: %d, priority: %d", seq, priority)
 
             try:
                 # Если ручка завершилась по таймауту
@@ -79,14 +82,17 @@ class EmbeddingWorker:
 
                 vectors = await loop.run_in_executor(self.__executor, self.__encode, texts, mode)
             except Exception:
-                logger.exception("Failed to create embeddings for text")
+                logger.exception("Failed to process job with seq: %d, priority: %d", seq, priority)
 
                 if not result_future.done():
                     result_future.set_exception(HTTPException(500, "Failed to create embeddings"))
-
+                    logger.debug("Queued job with seq: %d, priority: %d", seq, priority)
             else:
                 if not result_future.done():
                     result_future.set_result(vectors)
+                logger.debug(
+                    "Successfully proccessed job with seq: %d, priority: %d", seq, priority
+                )
 
             finally:
                 self.__queue.task_done()

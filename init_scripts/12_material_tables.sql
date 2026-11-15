@@ -32,7 +32,6 @@ CREATE TABLE IF NOT EXISTS reco.materials (
     text_hash text,
 
     complexity_score DOUBLE PRECISION CHECK (complexity_score BETWEEN 0 AND 1),
-    complexity_percentile DOUBLE PRECISION CHECK (complexity_percentile BETWEEN 0 AND 1),
 
     UNIQUE (source_type, source_id)
 );

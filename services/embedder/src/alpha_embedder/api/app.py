@@ -15,6 +15,8 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 
+logging.getLogger("alpha_embedder.worker").setLevel(logging.DEBUG)
+
 logger = logging.getLogger(__name__)
 
 
@@ -87,5 +89,5 @@ async def health(model: Annotated[EmbeddingModel, Depends(get_embedding_model)])
 async def embeddings(body: EmbeddingRequest, request: Request) -> list[list[float]]:
     vectors = await request.app.state.worker.submit(texts=body.texts, mode=body.mode)
 
-    logger.info("Received %d texts to create embeddings", len(body.texts))
+    logger.info("Created embeddings for %d texts", len(body.texts))
     return vectors
