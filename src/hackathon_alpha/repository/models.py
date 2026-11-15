@@ -1,9 +1,8 @@
 from datetime import datetime
 from typing import Any
-from uuid import UUID
 
 from pgvector.sqlalchemy import VECTOR
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import UUID, CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -19,7 +18,10 @@ class MaterialUpdateLog(Base):
     __table_args__ = {"schema": APP_SCHEMA_NAME}
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.clock_timestamp(),
+    )
     source_type: Mapped[str] = mapped_column(String(100))
     n_updated: Mapped[int]
 
