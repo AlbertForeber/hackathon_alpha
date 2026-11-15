@@ -14,6 +14,7 @@ from hackathon_alpha.repository.material_crud import (
     upsert_materials,
 )
 from hackathon_alpha.repository.source_crud import get_entities_batch, refresh_entities
+from hackathon_alpha.service.client import main_system_client
 from hackathon_alpha.service.entity_processors import transform_any
 
 logger = logging.getLogger(__name__)
@@ -105,6 +106,8 @@ async def run_refresh():
                         source_type, entities, materials_hashes, fragment_material_hashes
                     )
 
+                    await create_embeddings_for_mats(mat_to_emb, fraq_to_emb)
+
                     await upsert_materials(session, mat_to_emb + mat_to_ups)
                     await upsert_material_fragments(session, fraq_to_emb + fraq_to_ups)
 
@@ -132,6 +135,29 @@ async def run_refresh():
 
     en_elapsed = perf_counter() - en_started
     logger.info("Refresh job finished. Time elapsed: %.3f seconds", en_elapsed)
+
+
+async def create_embeddings_for_mats(
+    mats: list[Material], mat_frags: list[MaterialFragment], batch_size=50
+):
+
+    for s_ind in range(0, len(mats), batch_size):
+        batch = mats[s_ind : s_ind + batch_size]
+        mat_texts = [mat.embedding_text for mat in batch]
+
+        mat_embds = await main_system_client.create_embeddings_docs(mat_texts)
+
+        for mat, embedding in zip(batch, mat_embds, strict=True):
+            mat.embedding = embedding
+
+    for s_ind in range(0, len(mat_frags), batch_size):
+        frag_batch = mat_frags[s_ind : s_ind + batch_size]
+        mat_frag_texts = [mat_frag.text for mat_frag in frag_batch]
+
+        mat_frag_emds = await main_system_client.create_embeddings_docs(mat_frag_texts)
+
+        for frag, embedding in zip(frag_batch, mat_frag_emds, strict=True):
+            frag.embedding = embedding
 
 
 def process_demo(ent, hashes, frag_hashes, source_type):

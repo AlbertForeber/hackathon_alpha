@@ -1,12 +1,13 @@
-import asyncio
 import logging
 import sys
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import Body, Depends, FastAPI
+from fastapi import Body, Depends, FastAPI, Request
+from pydantic import BaseModel, Field
 
 from alpha_embedder.embedding_model import EmbeddingModel, get_embedding_model
+from alpha_embedder.worker import EmbeddingWorker
 
 logging.basicConfig(
     level=logging.INFO,
@@ -14,13 +15,26 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 
+logging.getLogger("alpha_embedder.worker").setLevel(logging.DEBUG)
+
 logger = logging.getLogger(__name__)
+
+
+class EmbeddingRequest(BaseModel):
+    texts: list[str] = Field(min_length=1)
+    mode: Literal["query", "document"] = "document"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.model = await asyncio.to_thread(get_embedding_model)
-    yield
+    worker = EmbeddingWorker()
+
+    try:
+        await worker.start()
+        app.state.worker = worker
+        yield
+    finally:
+        await worker.stop()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -63,9 +77,17 @@ def build_plans(
 
 
 @app.get("/health")
-async def health() -> dict[str, str]:
+async def health(model: Annotated[EmbeddingModel, Depends(get_embedding_model)]) -> dict[str, str]:
     return {
         "status": "ok",
-        "device": app.state.model.device,
-        "model_version": app.state.model.model_version,
+        "device": model.device,
+        "model_version": model.model_version,
     }
+
+
+@app.post("/embeddings")
+async def embeddings(body: EmbeddingRequest, request: Request) -> list[list[float]]:
+    vectors = await request.app.state.worker.submit(texts=body.texts, mode=body.mode)
+
+    logger.info("Created embeddings for %d texts", len(body.texts))
+    return vectors

@@ -32,6 +32,7 @@ class EmbeddingModel:
     def __init__(self):
         ensure_model_downloaded()
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        logger.info("Chosen device: %s", self.device)
 
         model_kwargs = {}
         if self.device == "cuda":
