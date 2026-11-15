@@ -46,6 +46,18 @@ async def build_plan(
     return model.build_fragment_plan(block_texts)
 
 
+# то, что я хочу протестить
+@app.post("/build_plans")
+def build_plans(
+    model: Annotated[EmbeddingModel, Depends(get_embedding_model)],
+    materials: dict[str, list[str]] = Body(),
+) -> dict[str, list[dict]]:
+    return {
+        material_id: model.build_fragment_plan(block_texts)
+        for material_id, block_texts in materials.items()
+    }
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {
