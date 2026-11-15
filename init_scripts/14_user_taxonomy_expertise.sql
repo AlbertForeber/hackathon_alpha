@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS reco.user_taxonomy_expertise (
     user_id UUID NOT NULL,
 
     taxonomy_type VARCHAR(10) NOT NULL
-        CHECK (taxonomy_type IN ("topic", "tag"))б
+        CHECK (taxonomy_type IN ('topic', 'tag')),
 
     taxonomy_id UUID NOT NULL,
 
