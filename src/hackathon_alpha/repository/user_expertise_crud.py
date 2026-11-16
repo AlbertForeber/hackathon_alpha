@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -110,6 +110,8 @@ async def replace_user_expertise(session, rows):
                 UserExpertise.taxonomy_id,
             ],
             set_=updates,
+            # Самооценку пользователя пересчёт по курсам не меняет.
+            where=UserExpertise.completed_course_count > 0,
         )
 
         await session.execute(stmt)
@@ -128,6 +130,61 @@ async def get_user_expertise_with_hierarchy(
         hierarchy[i.taxonomy_type][str(i.taxonomy_id)] = i
 
     return hierarchy
+
+
+async def get_onboarding_topics(session: AsyncSession) -> list[dict]:
+    result = await session.execute(
+        text("""
+            SELECT "Id" AS id, "Title"::text AS title
+            FROM public."Topics"
+            WHERE NOT "IsDeleted"
+                AND "Title" NOT IN ('Личный опыт', 'Первые шаги')
+            ORDER BY "Order" NULLS LAST, "Title", "Id"
+        """)
+    )
+    return [{"id": str(row["id"]), "title": row["title"]} for row in result.mappings()]
+
+
+async def save_onboarding_expertise(
+    session: AsyncSession, user_id: UUID, topic_ids: list[UUID], expertise_flag: int
+) -> None:
+    # Снятые в анкете темы удаляем только из прежней самооценки этого пользователя.
+    await session.execute(
+        delete(UserExpertise).where(
+            UserExpertise.user_id == user_id,
+            UserExpertise.taxonomy_type == "topic",
+            UserExpertise.completed_course_count == 0,
+            UserExpertise.taxonomy_id.not_in(topic_ids),
+        )
+    )
+    stmt = insert(UserExpertise).values(
+        [
+            {
+                "user_id": user_id,
+                "taxonomy_type": "topic",
+                "taxonomy_id": topic_id,
+                "completed_course_count": 0,
+                # Среднюю сложность пройденных курсов для самооценки не выдумываем.
+                "expertise_score": None,
+                "expertise_flag": expertise_flag,
+            }
+            for topic_id in topic_ids
+        ]
+    )
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[
+                UserExpertise.user_id,
+                UserExpertise.taxonomy_type,
+                UserExpertise.taxonomy_id,
+            ],
+            set_={
+                "completed_course_count": stmt.excluded.completed_course_count,
+                "expertise_score": stmt.excluded.expertise_score,
+                "expertise_flag": stmt.excluded.expertise_flag,
+            },
+        )
+    )
 
 
 async def get_demo_users(session: AsyncSession, limit: int = 1000) -> list[dict]:

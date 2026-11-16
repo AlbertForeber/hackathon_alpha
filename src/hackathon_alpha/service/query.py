@@ -36,7 +36,8 @@ async def reciprocal_rank_fusion(req: SearchRequest) -> list[tuple[Material, flo
         rrf = calculate_rrf(relevant_materials, relevant_material_fragments)
         mats = await get_materials_by_ids(session, [x[0] for x in rrf])
 
-        return [(mats[material_id], score) for material_id, score in rrf]
+        # Доступность могла измениться после поиска кандидатов; такие ID пропускаем.
+        return [(mats[material_id], score) for material_id, score in rrf if material_id in mats]
 
 
 async def rerank_materials_for_user(
@@ -64,7 +65,7 @@ async def rerank_materials_for_user(
                 )
 
         boost_penalty = boost_penalty_for_expertise(
-            complexity, known_tags_expertise, known_topics_expertise
+            complexity, known_tags_expertise, known_topics_expertise, lambda_w=0.009
         )
         res.append((material, score + boost_penalty))
     return sorted(res, key=lambda item: item[1], reverse=True)

@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS reco.user_taxonomy_expertise (
     taxonomy_id UUID NOT NULL,
 
     completed_course_count INTEGER NOT NULL
-        CHECK (completed_course_count > 0),
+        CHECK (completed_course_count >= 0),
     
     expertise_score DOUBLE PRECISION
         CHECK (expertise_score BETWEEN 0 AND 1),

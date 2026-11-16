@@ -1,12 +1,24 @@
 from collections import defaultdict
 
-from sqlalchemy import select, text
+from sqlalchemy import Boolean, Column, MetaData, String, Table, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hackathon_alpha.const import APP_SCHEMA_NAME
 from hackathon_alpha.contracts import Material, MaterialFragment
 from hackathon_alpha.repository.models import MaterialFragmentModel, MaterialModel
+
+# Read-only описание существующего VIEW; в Base.metadata его не добавляем.
+material_access = Table(
+    "material_access",
+    MetaData(),
+    Column("material_id", String),
+    Column("is_catalog_candidate", Boolean),
+    schema=APP_SCHEMA_NAME,
+)
+catalog_material_ids = select(material_access.c.material_id).where(
+    material_access.c.is_catalog_candidate.is_(True)
+)
 
 q = """
 SELECT material_id, text_hash FROM {table_name}
@@ -106,6 +118,10 @@ async def material_vector_cosine_search(
             MaterialModel.material_id,
             MaterialModel.embedding.cosine_distance(query).label("distance"),
         )
+        .where(
+            MaterialModel.material_id.in_(catalog_material_ids),
+            MaterialModel.embedding.is_not(None),
+        )
         .order_by("distance")
         .limit(limit)
     )
@@ -122,6 +138,10 @@ async def material_fragment_vector_cosine_search(
             MaterialFragmentModel.material_id,
             MaterialFragmentModel.embedding.cosine_distance(query).label("distance"),
         )
+        .where(
+            MaterialFragmentModel.material_id.in_(catalog_material_ids),
+            MaterialFragmentModel.embedding.is_not(None),
+        )
         .order_by("distance")
         .limit(limit)
     )
@@ -131,7 +151,14 @@ async def material_fragment_vector_cosine_search(
 
 
 async def get_materials_by_ids(session: AsyncSession, ids: list[str]) -> dict[str, Material]:
-    stmt = select(MaterialModel).where(MaterialModel.material_id.in_(ids))
+    """Загружает карточки, которые всё ещё доступны в каталоге на момент SELECT."""
+    if not ids:
+        return {}
+
+    stmt = select(MaterialModel).where(
+        MaterialModel.material_id.in_(ids),
+        MaterialModel.material_id.in_(catalog_material_ids),
+    )
 
     result = await session.execute(stmt)
     return {

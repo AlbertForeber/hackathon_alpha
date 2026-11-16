@@ -104,7 +104,8 @@ class UserExpertise(Base):
     taxonomy_id: Mapped[str] = mapped_column(UUID, primary_key=True)
 
     completed_course_count: Mapped[int] = mapped_column(
-        CheckConstraint("completed_course_count > 0")
+        # Ноль означает самооценку из анкеты, без подтверждения пройденными курсами.
+        CheckConstraint("completed_course_count >= 0")
     )
 
     expertise_score: Mapped[float | None] = mapped_column(
