@@ -482,3 +482,4 @@ class SearchRequest(DTO):
 
 class UserRequest(DTO):
     request: SearchRequest
+    user_id: UUID

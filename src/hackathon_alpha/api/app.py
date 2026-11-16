@@ -1,13 +1,15 @@
 import logging
 import sys
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 from fastapi import FastAPI, Query
 
 from hackathon_alpha.contracts import SearchRequest, UserRequest
 from hackathon_alpha.service.client import main_system_client
-from hackathon_alpha.service.query import reciprocal_rank_fusion
+from hackathon_alpha.service.query import pipeline
 from hackathon_alpha.service.refresh import run_refresh
+from hackathon_alpha.service.user_expertise_refresh import refresh_user_expertise
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,11 +36,16 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/entities")
-async def entities(uuid: str = Query(None)):
+@app.get("/refresh")
+async def refresh():
     await run_refresh()
 
 
 @app.get("/search")
-async def search(query: str = Query(None)):
-    return await reciprocal_rank_fusion(UserRequest(request=SearchRequest(query=query)))
+async def search(query: str = Query(None), uuid: UUID = Query(None)):
+    return await pipeline(UserRequest(request=SearchRequest(query=query), user_id=uuid))
+
+
+@app.get("/refresh_users")
+async def refresh_users():
+    await refresh_user_expertise()
