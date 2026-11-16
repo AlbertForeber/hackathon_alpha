@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -114,7 +116,7 @@ async def replace_user_expertise(session, rows):
 
 
 async def get_user_expertise_with_hierarchy(
-    session: AsyncSession, user_id: str
+    session: AsyncSession, user_id: UUID
 ) -> dict[str, dict[str, UserExpertise]]:
     hierarchy = {"tag": dict(), "topic": dict()}
 
@@ -123,6 +125,39 @@ async def get_user_expertise_with_hierarchy(
     results = (await session.execute(stmt)).scalars().all()
 
     for i in results:
-        hierarchy[i.taxonomy_type][i.taxonomy_id] = i
+        hierarchy[i.taxonomy_type][str(i.taxonomy_id)] = i
 
     return hierarchy
+
+
+async def get_demo_users(session: AsyncSession, limit: int = 1000) -> list[dict]:
+    result = await session.execute(
+        text("""
+            WITH completed AS (
+                SELECT "UserId" AS user_id,
+                       count(DISTINCT "CourseId")::integer AS completed_course_count
+                FROM public."CourseUserBindings"
+                WHERE "UserId" IS NOT NULL
+                    AND NOT COALESCE("IsDeleted", false)
+                    AND "IsCompleted" IS TRUE
+                GROUP BY "UserId"
+            ), expertise AS (
+                SELECT user_id, count(*)::integer AS profile_count,
+                       count(*) FILTER (WHERE expertise_flag = -1)::integer AS beginner_count,
+                       count(*) FILTER (WHERE expertise_flag = 1)::integer AS expert_count
+                FROM reco.user_taxonomy_expertise
+                GROUP BY user_id
+            )
+            SELECT COALESCE(expertise.user_id, completed.user_id) AS user_id,
+                   COALESCE(completed_course_count, 0) AS completed_course_count,
+                   COALESCE(profile_count, 0) AS profile_count,
+                   COALESCE(beginner_count, 0) AS beginner_count,
+                   COALESCE(expert_count, 0) AS expert_count
+            FROM completed
+            FULL OUTER JOIN expertise USING (user_id)
+            ORDER BY profile_count DESC, completed_course_count DESC, user_id
+            LIMIT :limit
+        """),
+        {"limit": limit},
+    )
+    return [{**row, "user_id": str(row["user_id"])} for row in result.mappings()]

@@ -3,9 +3,10 @@
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 
-// Текущий FastAPI принимает GET /search?query=... и возвращает [[Material, score], ...].
 // Интерфейс должен открываться через тот же сервер, что и API.
 const SEARCH_PATH = "/api/search";
+const USERS_PATH = "/api/users";
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MATERIAL_ORIGIN = "https://kurs.alfabank.ru";
 const MAX_QUERY_LENGTH = 300;
 const MAX_DESCRIPTION_LENGTH = 300;
@@ -40,6 +41,13 @@ let toastTimer;
 let activeSearch = null;
 let loading = false;
 let searchError = "";
+const browserUserId = normalizeUserId(read("alpha-browser-user-id", "")) || createUserId();
+let userId = normalizeUserId(read("alpha-user-id", "")) || browserUserId;
+let demoUsers = [];
+let usersLoading = false;
+let usersError = "";
+write("alpha-browser-user-id", browserUserId);
+write("alpha-user-id", userId);
 
 // Храним карточки избранного отдельно от последнего ответа поиска.
 const storedIds = read("alpha-saved", []);
@@ -62,6 +70,125 @@ function write(key, value) {
     } catch {
         // При недоступном localStorage интерфейс продолжает работать в памяти.
     }
+}
+
+function normalizeUserId(value) {
+    return typeof value === "string" && UUID_PATTERN.test(value.trim())
+        ? value.trim().toLowerCase() : "";
+}
+
+function createUserId() {
+    if (window.crypto.randomUUID) return window.crypto.randomUUID();
+    // getRandomValues доступен и при открытии демо по обычному HTTP в локальной сети.
+    const bytes = window.crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+function shortUserId(value) {
+    return value.slice(0, 8) + "…" + value.slice(-4);
+}
+
+function fieldError(field, message = "") {
+    const input = $(field === "query" ? "#query" : "#demoUserId");
+    const error = $(field === "query" ? "#queryError" : "#demoUserError");
+    input.setAttribute("aria-invalid", String(Boolean(message)));
+    error.textContent = message;
+    error.hidden = !message;
+}
+
+function renderDemoUsers(updateInput = false) {
+    const select = $("#demoUserSelect");
+    const option = (value, label) => {
+        const element = document.createElement("option");
+        element.value = value;
+        element.textContent = label;
+        return element;
+    };
+    const options = [option(browserUserId, "Профиль этого браузера · без истории")];
+    for (const user of demoUsers) {
+        if (user.user_id === browserUserId) continue;
+        options.push(option(user.user_id, shortUserId(user.user_id)
+            + " · курсов: " + user.completed_course_count + " · тем/тегов: " + user.profile_count));
+    }
+    if (userId !== browserUserId && !demoUsers.some((user) => user.user_id === userId)) {
+        options.push(option(userId, "Указан вручную · " + shortUserId(userId)));
+    }
+    select.replaceChildren(...options);
+    select.value = userId;
+    if (updateInput) $("#demoUserId").value = userId;
+    $("#reloadUsers").disabled = usersLoading;
+
+    const user = demoUsers.find((item) => item.user_id === userId);
+    const summary = user?.profile_count
+        ? "Учитываем экспертизу по темам и тегам: " + user.profile_count
+            + ". Начальный уровень: " + user.beginner_count + ", продвинутый: " + user.expert_count + "."
+        : user ? "История курсов есть, экспертиза ещё не рассчитана — поиск без персональной поправки."
+            : userId === browserUserId ? "Новый профиль браузера: пока без истории и экспертизы."
+                : "Выбран ID " + userId + ". Учитываем его экспертизу, если она рассчитана.";
+    $("#demoUserStatus").textContent = summary + (usersLoading ? " Загружаем список пользователей…"
+        : usersError ? " " + usersError
+            : " В списке до 1000 пользователей с историей или экспертизой. Выбор сохраняется в этом браузере.");
+}
+
+async function apiResponse(response) {
+    const data = await response.json().catch(() => null);
+    if (response.ok && data !== null) return data;
+
+    const fields = Array.isArray(data?.error?.fields) ? data.error.fields : [];
+    const fallback = response.status === 422 ? "Проверьте запрос и выбранного пользователя."
+        : response.status === 504 ? "Сервис не успел ответить. Попробуйте ещё раз позже."
+            : "Не удалось получить данные. Попробуйте ещё раз позже.";
+    const message = fields.map((field) => field.message).filter(Boolean).join(" ")
+        || data?.error?.message || (typeof data?.detail === "string" ? data.detail : "") || fallback;
+    const error = new Error(message);
+    error.fields = fields;
+    throw error;
+}
+
+async function loadDemoUsers() {
+    if (usersLoading) return;
+    usersLoading = true;
+    usersError = "";
+    renderDemoUsers();
+    try {
+        const data = await apiResponse(await fetch(USERS_PATH, { headers: { Accept: "application/json" } }));
+        demoUsers = (Array.isArray(data.items) ? data.items : [])
+            .filter((item) => normalizeUserId(item?.user_id))
+            .map((item) => ({ ...item, user_id: normalizeUserId(item.user_id) }));
+    } catch (error) {
+        console.error("Не удалось загрузить пользователей:", error);
+        usersError = "Не удалось загрузить список. Можно указать UUID вручную или повторить загрузку.";
+    } finally {
+        usersLoading = false;
+        renderDemoUsers();
+    }
+}
+
+function chooseUser(value, repeatSearch = true) {
+    const nextId = normalizeUserId(value);
+    if (!nextId) {
+        fieldError("user_id", "Укажите UUID в формате 123e4567-e89b-12d3-a456-426614174000.");
+        $("#demoUserId").focus();
+        return false;
+    }
+    fieldError("user_id");
+    if (nextId === userId) return true;
+
+    activeSearch?.abort();
+    activeSearch = null;
+    setSearchLoading(false);
+    userId = nextId;
+    write("alpha-user-id", userId);
+    catalog = [];
+    searchError = "";
+    view = "all";
+    renderDemoUsers(true);
+    render();
+    if (repeatSearch && $("#query").value.trim()) performSearch();
+    return true;
 }
 
 function plainText(value) {
@@ -324,12 +451,15 @@ function setSearchLoading(value) {
 }
 
 async function performSearch() {
-    const text = $("#query").value.trim().slice(0, MAX_QUERY_LENGTH);
-    if (!text) {
-        toast("Введите запрос");
+    const text = $("#query").value.trim();
+    if (!text || [...text].length > MAX_QUERY_LENGTH) {
+        fieldError("query", !text ? "Введите непустой поисковый запрос."
+            : "Запрос должен быть не длиннее 300 символов.");
         $("#query").focus();
         return;
     }
+    fieldError("query");
+    if (!chooseUser($("#demoUserId").value, false)) return;
 
     activeSearch?.abort();
     const controller = new AbortController();
@@ -344,13 +474,12 @@ async function performSearch() {
     try {
         const url = new URL(SEARCH_PATH, window.location.href);
         url.searchParams.set("query", text);
+        url.searchParams.set("user_id", userId);
         const response = await fetch(url, {
             signal: controller.signal,
             headers: { Accept: "application/json" },
         });
-        if (!response.ok) throw new Error("HTTP " + response.status + " при поиске");
-
-        const data = await response.json();
+        const data = await apiResponse(response);
         if (activeSearch !== controller) return;
         catalog = parseSearchResponse(data);
         for (const material of catalog) knownMaterials.set(material.id, material);
@@ -358,8 +487,12 @@ async function performSearch() {
     } catch (error) {
         if (activeSearch !== controller || controller.signal.aborted) return;
         console.error("Не удалось получить рекомендации:", error);
-        searchError = "Не удалось получить рекомендации. Проверьте доступность сервиса и повторите поиск.";
-        toast("Не удалось получить рекомендации");
+        searchError = Array.isArray(error.fields)
+            ? error.message : "Не удалось связаться с сервером. Проверьте подключение и повторите поиск.";
+        for (const field of error.fields || []) {
+            if (["query", "user_id", "uuid"].includes(field.field)) fieldError(field.field, field.message);
+        }
+        toast(searchError);
     } finally {
         if (activeSearch === controller) {
             activeSearch = null;
@@ -377,6 +510,7 @@ function clearSearch() {
     query = "";
     catalog = [];
     searchError = "";
+    fieldError("query");
     view = "all";
     render();
     $("#query").focus();
@@ -405,7 +539,7 @@ function openProfile() {
     draft = profile ? structuredClone(profile) : {
         role: "", topics: [], level: "Начальный", format: "Любой", time: "В своём темпе",
     };
-    // Анкета необязательна: текущий API умеет искать без профиля пользователя.
+    // Анкета задаёт локальные фильтры; серверная экспертиза определяется выбранным user_id.
     $("#closeOnboarding").hidden = false;
     showStep();
     if (!$("#onboarding").open) $("#onboarding").showModal();
@@ -487,9 +621,21 @@ function initialize() {
     restoreFavorites();
     applyProfileFilters();
     $("#query").maxLength = MAX_QUERY_LENGTH;
+    renderDemoUsers(true);
+    loadDemoUsers();
+    $("#demoUserSelect").onchange = (event) => chooseUser(event.target.value);
+    $("#demoUserForm").onsubmit = (event) => {
+        event.preventDefault();
+        if (chooseUser($("#demoUserId").value)) toast("Пользователь выбран");
+    };
+    $("#demoUserId").oninput = () => fieldError("user_id");
+    $("#reloadUsers").onclick = loadDemoUsers;
 
     $("#searchForm").onsubmit = (event) => { event.preventDefault(); performSearch(); };
-    $("#query").oninput = () => { $("#clearSearch").hidden = !$("#query").value; };
+    $("#query").oninput = () => {
+        $("#clearSearch").hidden = !$("#query").value;
+        fieldError("query");
+    };
     $("#clearSearch").onclick = clearSearch;
     $$("[data-query]").forEach((button) => {
         button.onclick = () => { $("#query").value = button.dataset.query; performSearch(); };

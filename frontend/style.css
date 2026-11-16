@@ -32,3 +32,128 @@
         margin-left: 0;
     }
 }
+
+.demo-users {
+    padding: 22px 24px;
+    margin-bottom: 22px;
+    border: 1px solid #e3ddd6;
+    border-radius: 18px;
+    background: #fffdfa;
+}
+
+.demo-users-heading,
+.demo-users-controls,
+.demo-user-input {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+}
+
+.demo-users-heading {
+    justify-content: space-between;
+    margin-bottom: 18px;
+}
+
+.demo-users h2 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    letter-spacing: -.4px;
+}
+
+.demo-users-heading p,
+.demo-user-status {
+    margin: 0;
+    color: #6b6561;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.demo-user-picker,
+#demoUserForm {
+    flex: 1;
+    min-width: 0;
+}
+
+.demo-users label {
+    display: block;
+    margin-bottom: 7px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.demo-users select,
+.demo-users input {
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    padding: 0 12px;
+    border: 1px solid #ded8d1;
+    border-radius: 9px;
+    color: #272523;
+    background: white;
+    font: inherit;
+    font-size: 13px;
+}
+
+.demo-users input {
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+}
+
+.demo-user-input {
+    gap: 8px;
+}
+
+.demo-users button {
+    flex-shrink: 0;
+    padding: 11px 14px;
+    border: 1px solid #ded8d1;
+    border-radius: 9px;
+    background: white;
+    color: #38312d;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.demo-users button:hover {
+    border-color: #ef3124;
+}
+
+.demo-users button:disabled {
+    opacity: .5;
+    cursor: wait;
+}
+
+.demo-user-status {
+    margin-top: 12px;
+}
+
+.field-error {
+    margin: 10px 0 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #b91c1c;
+}
+
+.demo-users input[aria-invalid="true"],
+#searchForm:has(input[aria-invalid="true"]) {
+    border-color: #b91c1c;
+    box-shadow: 0 0 0 1px #b91c1c;
+}
+
+@media (max-width: 700px) {
+    .demo-users {
+        padding: 18px 16px;
+    }
+
+    .demo-users-heading,
+    .demo-users-controls {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    #reloadUsers {
+        align-self: flex-start;
+    }
+}

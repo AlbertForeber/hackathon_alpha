@@ -12,14 +12,14 @@ from hackathon_alpha.utils.expert_person_formulas import boost_penalty_for_exper
 from hackathon_alpha.utils.rrf import calculate_rrf
 
 
-async def pipeline(req: UserRequest):
+async def pipeline(req: UserRequest) -> list[tuple[Material, float]]:
     rrf_results = await reciprocal_rank_fusion(req.request)
 
     async with sessionLocal() as session:
         hierarchy = await get_user_expertise_with_hierarchy(session, req.user_id)
 
     res = await rerank_materials_for_user(rrf_results, hierarchy)
-    return [i[0] for i in res[:10]]
+    return res[:10]
 
 
 async def reciprocal_rank_fusion(req: SearchRequest) -> list[tuple[Material, float]]:
