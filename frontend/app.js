@@ -240,7 +240,7 @@ function materialUrl(value, sourceType) {
     }
 }
 
-function mapMaterial(material, score = material?.score) {
+function mapMaterial(material, score = material?.score, progressUserId = "") {
     if (!material || typeof material !== "object" || !material.material_id) {
         throw new Error("У материала отсутствует material_id");
     }
@@ -261,6 +261,9 @@ function mapMaterial(material, score = material?.score) {
         // Не определяем условия доступа по цене или описанию.
         accessType: Object.hasOwn(accessTypes, material.access_type)
             ? material.access_type : null,
+        // Это состояние выбранного пользователя, а не общее свойство курса.
+        isInProgress: sourceType === "courses" && material.is_in_progress === true,
+        progressUserId: normalizeUserId(progressUserId),
         title: plainText(material.title) || "Материал без названия",
         desc: plainText(material.description),
         type: info?.title || "Материал",
@@ -283,9 +286,10 @@ function parseSearchResponse(data) {
     const items = Array.isArray(data) ? data : data?.items;
     if (!Array.isArray(items)) throw new Error("Неизвестный формат ответа поиска");
     const seen = new Set();
+    const progressUserId = normalizeUserId(data?.user_id) || userId;
     return items.map((item) => Array.isArray(item)
-        ? mapMaterial(item[0], item[1])
-        : mapMaterial(item)
+        ? mapMaterial(item[0], item[1], progressUserId)
+        : mapMaterial(item, item?.score, progressUserId)
     ).filter((material) => {
         if (seen.has(material.id)) return false;
         seen.add(material.id);
@@ -318,8 +322,10 @@ function restoreFavorites() {
 
 function saveFavorites() {
     write("alpha-saved", [...saved]);
+    // Прогресс не сохраняем в общие закладки: он меняется и зависит от user_id.
     write("alpha-saved-materials", [...saved]
-        .map((id) => knownMaterials.get(id)).filter(Boolean));
+        .map((id) => knownMaterials.get(id)).filter(Boolean)
+        .map(({ isInProgress, progressUserId, ...material }) => material));
 }
 
 function reason(material) {
@@ -339,11 +345,14 @@ function bookmarkIcon(filled) {
 function createCard(material) {
     const card = document.createElement("article");
     card.className = "card";
+    const isInProgress = material.sourceType === "courses"
+        && material.isInProgress && material.progressUserId === userId;
     // В шаблоне только статическая разметка. Данные API вставляем через textContent.
     card.innerHTML = [
         '<div class="cover"><img width="400" height="220" alt="">',
         '<span class="cover-label"></span><button class="bookmark"></button></div>',
-        '<div class="card-body"><div class="card-meta"></div><h3><a></a></h3>',
+        '<div class="card-body"><span class="course-progress" hidden>Вы проходите</span>',
+        '<div class="card-meta"></div><h3><a></a></h3>',
         '<p class="card-desc"></p><div class="reason">',
         '<div class="reason-title"><span>✱</span><span class="reason-heading"></span></div><p></p></div>',
         '<div class="card-bottom"><span>На Альфа-Курсе</span>',
@@ -353,6 +362,7 @@ function createCard(material) {
 
     card.querySelector(".cover img").src = "assets/" + material.art + ".svg";
     card.querySelector(".cover-label").textContent = material.topic;
+    card.querySelector(".course-progress").hidden = !isInProgress;
     card.querySelector(".card-meta").textContent = [
         material.type, material.time, material.level,
     ].join(" · ");
@@ -365,19 +375,18 @@ function createCard(material) {
     card.querySelector(".reason-heading").textContent = material.explanation
         ? "Почему рекомендуем" : "О материале";
     card.querySelector(".reason p").textContent = reason(material);
-    card.querySelector(".action-text").textContent = material.action;
+    card.querySelector(".action-text").textContent = isInProgress
+        ? "Продолжить" : material.action;
 
     const titleLink = card.querySelector("h3 a");
     const actionLink = card.querySelector(".material-link");
-    if (material.url) {
-        for (const link of [titleLink, actionLink]) {
-            link.href = material.url;
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-        }
-    } else {
-        actionLink.hidden = true;
+    for (const link of [titleLink, actionLink]) {
+        if (!material.url) continue;
+        link.href = material.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
     }
+    actionLink.hidden = !material.url;
 
     const bookmark = card.querySelector(".bookmark");
     const isSaved = saved.has(material.id);
