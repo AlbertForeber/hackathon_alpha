@@ -11,11 +11,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from hackathon_alpha.contracts import SearchRequest, UserRequest
+from hackathon_alpha.contracts import OnboardingExpertiseRequest, SearchRequest, UserRequest
 from hackathon_alpha.repository.db.engine import sessionLocal
-from hackathon_alpha.repository.user_expertise_crud import get_demo_users
+from hackathon_alpha.repository.user_expertise_crud import get_demo_users, get_onboarding_topics
 from hackathon_alpha.service.client import main_system_client
 from hackathon_alpha.service.explanation_label import explanation_label_generation
+from hackathon_alpha.service.onboarding import UnknownOnboardingTopics, save_user_onboarding
 from hackathon_alpha.service.query import pipeline
 from hackathon_alpha.service.refresh import run_refresh
 from hackathon_alpha.service.user_expertise_refresh import refresh_user_expertise
@@ -47,7 +48,7 @@ app = FastAPI(lifespan=lifespan)
 async def validation_error_handler(request: Request, exc: RequestValidationError):
     fields = []
     for error in exc.errors():
-        field = str(error["loc"][-1])
+        field = str(error["loc"][1] if len(error["loc"]) > 1 else error["loc"][0])
         if field in {"user_id", "uuid"}:
             message = "Выберите пользователя или укажите корректный UUID."
         elif field == "query":
@@ -56,6 +57,10 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
                 if error["type"] == "string_too_long"
                 else "Введите непустой поисковый запрос."
             )
+        elif field == "topic_ids":
+            message = "Выберите хотя бы одну тему из списка в анкете."
+        elif field == "level":
+            message = "Выберите уровень знаний: начальный, средний или продвинутый."
         else:
             message = "Некорректное значение параметра."
         fields.append({"field": field, "message": message})
@@ -130,6 +135,32 @@ async def frontend_users(limit: int = Query(1000, ge=1, le=1000)):
     async with sessionLocal() as session:
         users = await get_demo_users(session, limit=limit)
     return {"items": users}
+
+
+@app.get("/api/onboarding/topics")
+async def onboarding_topics():
+    async with sessionLocal() as session:
+        topics = await get_onboarding_topics(session)
+    return {"items": topics}
+
+
+@app.put("/api/users/{user_id}/expertise")
+async def save_onboarding(user_id: UUID, answers: OnboardingExpertiseRequest):
+    try:
+        async with sessionLocal.begin() as session:
+            result = await save_user_onboarding(session, user_id, answers)
+    except UnknownOnboardingTopics as exc:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "validation_error",
+                    "message": str(exc),
+                    "fields": [{"field": "topic_ids", "message": str(exc)}],
+                }
+            },
+        )
+    return result
 
 
 @app.get("/api/search")

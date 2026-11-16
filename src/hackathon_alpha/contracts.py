@@ -483,3 +483,8 @@ class SearchRequest(DTO):
 class UserRequest(DTO):
     request: SearchRequest
     user_id: UUID
+
+
+class OnboardingExpertiseRequest(DTO):
+    topic_ids: list[UUID] = Field(min_length=1, max_length=100)
+    level: Literal["beginner", "intermediate", "advanced"]

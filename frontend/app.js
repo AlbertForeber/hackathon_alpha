@@ -6,14 +6,17 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 // Интерфейс должен открываться через тот же сервер, что и API.
 const SEARCH_PATH = "/api/search";
 const USERS_PATH = "/api/users";
+const TOPICS_PATH = "/api/onboarding/topics";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MATERIAL_ORIGIN = "https://kurs.alfabank.ru";
 const MAX_QUERY_LENGTH = 300;
 const MAX_DESCRIPTION_LENGTH = 300;
-const topics = [
-    "Маркетинг и продажи", "Финансы", "Управление командой",
-    "ИИ и технологии", "Старт бизнеса", "Клиентский сервис",
-];
+const EXPERTISE_LEVELS = { "Начальный": "beginner", "Средний": "intermediate", "Продвинутый": "advanced" };
+let topics = [];
+let topicsLoading = false;
+let topicsError = "";
+let profileSaving = false;
+let profileSaveError = "";
 const materialTypes = {
     courses: { title: "Курс", path: "courses", art: "start", action: "Смотреть курс" },
     articles: { title: "Статья", path: "articles", art: "chart", action: "Читать статью" },
@@ -31,7 +34,6 @@ const titleAliases = {
 const arrow = '<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg>';
 
 let catalog = [];
-let profile = read("alpha-profile", null);
 let view = "all";
 let type = "all";
 let query = "";
@@ -43,6 +45,7 @@ let loading = false;
 let searchError = "";
 const browserUserId = normalizeUserId(read("alpha-browser-user-id", "")) || createUserId();
 let userId = normalizeUserId(read("alpha-user-id", "")) || browserUserId;
+let profile = readUserProfile(userId);
 let demoUsers = [];
 let usersLoading = false;
 let usersError = "";
@@ -70,6 +73,18 @@ function write(key, value) {
     } catch {
         // При недоступном localStorage интерфейс продолжает работать в памяти.
     }
+}
+
+function readUserProfile(id) {
+    const value = read("alpha-profile:" + id, null);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    return {
+        role: typeof value.role === "string" ? value.role : "",
+        topics: Array.isArray(value.topics) ? value.topics.map(normalizeUserId).filter(Boolean) : [],
+        level: Object.hasOwn(EXPERTISE_LEVELS, value.level) ? value.level : "Начальный",
+        format: ["Любой", "Курс", "Статья"].includes(value.format) ? value.format : "Любой",
+        time: value.time === "Коротко, до 30 минут" ? value.time : "В своём темпе",
+    };
 }
 
 function normalizeUserId(value) {
@@ -107,7 +122,7 @@ function renderDemoUsers(updateInput = false) {
         element.textContent = label;
         return element;
     };
-    const options = [option(browserUserId, "Профиль этого браузера · без истории")];
+    const options = [option(browserUserId, "Профиль этого браузера")];
     for (const user of demoUsers) {
         if (user.user_id === browserUserId) continue;
         options.push(option(user.user_id, shortUserId(user.user_id)
@@ -168,6 +183,10 @@ async function loadDemoUsers() {
 }
 
 function chooseUser(value, repeatSearch = true) {
+    if (profileSaving) {
+        toast("Дождитесь сохранения анкеты");
+        return false;
+    }
     const nextId = normalizeUserId(value);
     if (!nextId) {
         fieldError("user_id", "Укажите UUID в формате 123e4567-e89b-12d3-a456-426614174000.");
@@ -181,6 +200,8 @@ function chooseUser(value, repeatSearch = true) {
     activeSearch = null;
     setSearchLoading(false);
     userId = nextId;
+    profile = readUserProfile(userId);
+    applyProfileFilters();
     write("alpha-user-id", userId);
     catalog = [];
     searchError = "";
@@ -189,6 +210,26 @@ function chooseUser(value, repeatSearch = true) {
     render();
     if (repeatSearch && $("#query").value.trim()) performSearch();
     return true;
+}
+
+async function loadOnboardingTopics() {
+    if (topicsLoading) return;
+    topicsLoading = true;
+    topicsError = "";
+    if (step === 1 && $("#onboarding").open) showStep();
+    try {
+        const data = await apiResponse(await fetch(TOPICS_PATH, { headers: { Accept: "application/json" } }));
+        topics = (Array.isArray(data.items) ? data.items : [])
+            .filter((topic) => normalizeUserId(topic?.id) && typeof topic.title === "string")
+            .map((topic) => ({ id: normalizeUserId(topic.id), title: cleanLabelTitle(topic.title) }));
+        if (!topics.length) topicsError = "В каталоге пока нет доступных тем. Попробуйте позже.";
+    } catch (error) {
+        console.error("Не удалось загрузить темы анкеты:", error);
+        topicsError = "Не удалось загрузить темы. Повторите загрузку.";
+    } finally {
+        topicsLoading = false;
+        if (step === 1 && $("#onboarding").open) showStep();
+    }
 }
 
 function plainText(value) {
@@ -415,7 +456,7 @@ function render() {
         : query ? "По запросу «" + query + "»" : "Опишите задачу — найдём подходящие материалы";
     $("#profileSummaryText").textContent = profile
         ? "Формат: " + profile.format + " · " + profile.time
-            + ". Темы и уровень сохранены в анкете; поиск выполняется по вашему запросу."
+            + ". Уровень «" + profile.level + "» по выбранным темам учитывается в рекомендациях."
         : "Введите запрос или выберите пример. Анкету можно заполнить позже.";
     $("#status").textContent = loading && !isSaved ? "Подбираем материалы"
         : searchError && !isSaved ? searchError : "Найдено материалов: " + results.length;
@@ -535,14 +576,59 @@ function radio(name, value, title, subtitle = "") {
 }
 
 function openProfile() {
+    if (profileSaving) return;
     step = 0;
+    profileSaveError = "";
     draft = profile ? structuredClone(profile) : {
         role: "", topics: [], level: "Начальный", format: "Любой", time: "В своём темпе",
     };
-    // Анкета задаёт локальные фильтры; серверная экспертиза определяется выбранным user_id.
     $("#closeOnboarding").hidden = false;
     showStep();
     if (!$("#onboarding").open) $("#onboarding").showModal();
+    if (!topics.length) loadOnboardingTopics();
+}
+
+function setProfileSaving(value) {
+    profileSaving = value;
+    $("#nextStep").disabled = value || (step === 1 && (topicsLoading || !topics.length));
+    $("#backStep").disabled = value;
+    $("#closeOnboarding").disabled = value;
+    if (value) $("#nextStep").textContent = "Сохраняем…";
+}
+
+async function saveOnboardingProfile() {
+    if (profileSaving) return;
+    const answers = structuredClone(draft);
+    const selectedUserId = userId;
+    profileSaveError = "";
+    setProfileSaving(true);
+    let saved = false;
+    try {
+        await apiResponse(await fetch("/api/users/" + encodeURIComponent(selectedUserId) + "/expertise", {
+            method: "PUT",
+            headers: { Accept: "application/json", "Content-Type": "application/json" },
+            body: JSON.stringify({ topic_ids: answers.topics, level: EXPERTISE_LEVELS[answers.level] }),
+        }));
+        profile = answers;
+        write("alpha-profile:" + selectedUserId, profile);
+        saved = true;
+    } catch (error) {
+        console.error("Не удалось сохранить анкету:", error);
+        profileSaveError = Array.isArray(error.fields) ? error.message
+            : "Не удалось связаться с сервером. Ответы пока не сохранены — попробуйте ещё раз.";
+        if (error.fields?.some((field) => field.field === "topic_ids")) step = 1;
+    } finally {
+        setProfileSaving(false);
+        showStep();
+    }
+    if (saved) {
+        applyProfileFilters();
+        $("#onboarding").close();
+        render();
+        toast("Анкета сохранена. Экспертиза обновлена.");
+        loadDemoUsers();
+        if ($("#query").value.trim()) performSearch();
+    }
 }
 
 function showStep() {
@@ -555,7 +641,7 @@ function showStep() {
     if (step === 0) {
         $("#stepContent").innerHTML = [
             '<h2 id="onboardingTitle">На каком вы этапе?</h2>',
-            "<p>Сохраним ответы в вашем профиле этого браузера.</p><div class=\"choices\">",
+            "<p>Настраиваем рекомендации для пользователя " + shortUserId(userId) + ".</p><div class=\"choices\">",
             radio("role", "Только планирую бизнес", "Хочу начать своё дело", "Ищу идею и готовлюсь к запуску"),
             radio("role", "Развиваю свой бизнес", "Уже развиваю бизнес", "Хочу найти новые точки роста"),
             radio("role", "Работаю в команде", "Работаю в команде", "Развиваю навыки для работы"),
@@ -564,12 +650,14 @@ function showStep() {
     } else if (step === 1) {
         $("#stepContent").innerHTML = [
             '<h2 id="onboardingTitle">Что хотите прокачать?</h2>',
-            "<p>Темы и уровень сохраним в анкете. Для поиска опишите задачу в строке запроса.</p>",
+            "<p>Выберите темы и свой уровень — учтём их при подборе материалов.</p>",
             '<div class="topic-choices">',
-            ...topics.map((title) => '<label class="topic-choice"><input name="topics" type="checkbox" value="'
-                + escapeHtml(title) + '" ' + (draft.topics.includes(title) ? "checked" : "")
-                + "><span>" + escapeHtml(title) + "</span></label>"),
-            '</div><label class="form-label" for="level">Ваш уровень знаний в этих темах</label>',
+            ...topics.map((topic) => '<label class="topic-choice"><input name="topics" type="checkbox" value="'
+                + escapeHtml(topic.id) + '" ' + (draft.topics.includes(topic.id) ? "checked" : "")
+                + "><span>" + escapeHtml(topic.title) + "</span></label>"),
+            '</div>',
+            topicsError ? '<button type="button" class="back" id="retryTopics">Загрузить темы ещё раз</button>' : "",
+            '<label class="form-label" for="level">Ваш уровень знаний в этих темах</label>',
             '<select class="select-control" id="level" name="level">',
             ...["Начальный", "Средний", "Продвинутый"].map((level) => "<option "
                 + (draft.level === level ? "selected" : "") + ">" + level + "</option>"),
@@ -589,14 +677,18 @@ function showStep() {
             "</select>",
         ].join("");
     }
-    $("#stepHint").textContent = "Можно изменить ответы позже или закрыть анкету и перейти к поиску.";
+    $("#stepHint").textContent = profileSaveError || (step === 1
+        ? topicsLoading ? "Загружаем темы…" : topicsError : "")
+        || "Можно изменить ответы позже или закрыть анкету и перейти к поиску.";
+    if ($("#retryTopics")) $("#retryTopics").onclick = loadOnboardingTopics;
+    setProfileSaving(profileSaving);
 }
 
 function capture() {
     const form = new FormData($("#onboardingForm"));
     if (step === 0) draft.role = form.get("role");
     if (step === 1) {
-        draft.topics = form.getAll("topics").filter((title) => topics.includes(title));
+        draft.topics = form.getAll("topics").filter((id) => topics.some((topic) => topic.id === id));
         draft.level = form.get("level");
     }
     if (step === 2) {
@@ -606,23 +698,12 @@ function capture() {
 }
 
 function initialize() {
-    if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
-        profile = null;
-    } else {
-        profile = {
-            role: typeof profile.role === "string" ? profile.role : "",
-            topics: Array.isArray(profile.topics)
-                ? profile.topics.filter((title) => topics.includes(title)) : [],
-            level: ["Начальный", "Средний", "Продвинутый"].includes(profile.level) ? profile.level : "Начальный",
-            format: ["Любой", "Курс", "Статья"].includes(profile.format) ? profile.format : "Любой",
-            time: profile.time === "Коротко, до 30 минут" ? profile.time : "В своём темпе",
-        };
-    }
     restoreFavorites();
     applyProfileFilters();
     $("#query").maxLength = MAX_QUERY_LENGTH;
     renderDemoUsers(true);
     loadDemoUsers();
+    loadOnboardingTopics();
     $("#demoUserSelect").onchange = (event) => chooseUser(event.target.value);
     $("#demoUserForm").onsubmit = (event) => {
         event.preventDefault();
@@ -667,8 +748,10 @@ function initialize() {
     };
     $("#recommendNav").onclick = () => { view = "all"; render(); };
 
-    $("#onboardingForm").onsubmit = (event) => {
+    $("#onboardingForm").onsubmit = async (event) => {
         event.preventDefault();
+        if (profileSaving) return;
+        profileSaveError = "";
         capture();
         if (step === 0 && !draft.role) {
             $("#stepHint").textContent = "Выберите ваш этап.";
@@ -684,16 +767,12 @@ function initialize() {
             $("#stepContent h2").setAttribute("tabindex", "-1");
             $("#stepContent h2").focus();
         } else {
-            profile = structuredClone(draft);
-            write("alpha-profile", profile);
-            applyProfileFilters();
-            $("#onboarding").close();
-            render();
-            toast("Настройки сохранены");
+            await saveOnboardingProfile();
         }
     };
     $("#backStep").onclick = () => { capture(); step -= 1; showStep(); };
     $("#closeOnboarding").onclick = () => $("#onboarding").close();
+    $("#onboarding").oncancel = (event) => { if (profileSaving) event.preventDefault(); };
     $("#profileBtn").onclick = openProfile;
     $("#editProfile").onclick = openProfile;
 

@@ -136,6 +136,12 @@
     color: #b91c1c;
 }
 
+.topic-choices {
+    max-height: 230px;
+    overflow-y: auto;
+    padding: 4px;
+}
+
 .demo-users input[aria-invalid="true"],
 #searchForm:has(input[aria-invalid="true"]) {
     border-color: #b91c1c;
