@@ -10,7 +10,7 @@ TITLE_ALIASES = {
 }
 
 
-def explanation_prompt(crossed_labels_name, unique_labels_name):
+def explanation_template(crossed_labels_name, unique_labels_name):
     if len(crossed_labels_name) == 0 and len(unique_labels_name) == 0:
         return ""
     elif len(unique_labels_name) == 0:
@@ -64,5 +64,5 @@ def explanation_label_generation(materials: list[Material], top_k=3):
             dict.fromkeys(crossed_labels)
         )  # у нас есть совпадения по названию тегов и топиков
         unique_labels = list(dict.fromkeys(unique_labels))
-        res.append((material, explanation_prompt(crossed_labels, unique_labels)))
+        res.append((material, explanation_template(crossed_labels, unique_labels)))
     return res
