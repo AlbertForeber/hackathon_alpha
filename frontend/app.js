@@ -1,0 +1,561 @@
+"use strict";
+
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+
+// Текущий FastAPI принимает GET /search?query=... и возвращает [[Material, score], ...].
+// Интерфейс должен открываться через тот же сервер, что и API.
+const SEARCH_PATH = "/api/search";
+const MATERIAL_ORIGIN = "https://kurs.alfabank.ru";
+const MAX_QUERY_LENGTH = 300;
+const MAX_DESCRIPTION_LENGTH = 300;
+const topics = [
+    "Маркетинг и продажи", "Финансы", "Управление командой",
+    "ИИ и технологии", "Старт бизнеса", "Клиентский сервис",
+];
+const materialTypes = {
+    courses: { title: "Курс", path: "courses", art: "start", action: "Смотреть курс" },
+    articles: { title: "Статья", path: "articles", art: "chart", action: "Читать статью" },
+    webinars: { title: "Вебинар", path: "webinars", art: "target", action: "Смотреть вебинар" },
+    podcasts: { title: "Подкаст", path: "podcasts", art: "growth", action: "Открыть подкаст" },
+    documents: { title: "Документ", path: "documents", art: "finance", action: "Открыть шаблон" },
+    glossary: { title: "Глоссарий", path: "vocabulary", art: "chart", action: "Читать определение" },
+    calculators: { title: "Калькулятор", path: "calculators", art: "finance", action: "Открыть калькулятор" },
+};
+const titleAliases = {
+    "Маркeтплейсы": "Маркетплейсы",
+    "Постановка целeй": "Постановка целей",
+    "Прoдажи": "Продажи",
+};
+const arrow = '<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg>';
+
+let catalog = [];
+let profile = read("alpha-profile", null);
+let view = "all";
+let type = "all";
+let query = "";
+let step = 0;
+let draft = {};
+let toastTimer;
+let activeSearch = null;
+let loading = false;
+let searchError = "";
+
+// Храним карточки избранного отдельно от последнего ответа поиска.
+const storedIds = read("alpha-saved", []);
+const saved = new Set(
+    Array.isArray(storedIds) ? storedIds.filter((id) => typeof id === "string") : []
+);
+const knownMaterials = new Map();
+
+function read(key, fallback) {
+    try {
+        return JSON.parse(localStorage.getItem(key)) ?? fallback;
+    } catch {
+        return fallback;
+    }
+}
+
+function write(key, value) {
+    try {
+        localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+        // При недоступном localStorage интерфейс продолжает работать в памяти.
+    }
+}
+
+function plainText(value) {
+    if (value == null) return "";
+    const template = document.createElement("template");
+    template.innerHTML = String(value);
+    template.content.querySelectorAll("script, style, noscript, svg").forEach((tag) => tag.remove());
+    return (template.content.textContent || "")
+        .normalize("NFKC")
+        .replace(/[\u200b\ufeff]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+function cleanLabelTitle(value) {
+    const text = plainText(value);
+    return titleAliases[text] || text;
+}
+
+function labelTitles(labels) {
+    if (!Array.isArray(labels)) return [];
+    return [...new Set(labels.map((label) => cleanLabelTitle(label?.title)).filter(Boolean))];
+}
+
+function materialUrl(value, sourceType) {
+    const raw = typeof value === "string" ? value.trim() : "";
+    if (!raw) return "";
+
+    try {
+        let url;
+        if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("//")) {
+            url = new URL(raw, MATERIAL_ORIGIN);
+        } else if (raw.startsWith("/") || raw.includes("/")) {
+            url = new URL("/" + raw.replace(/^\/+/, ""), MATERIAL_ORIGIN);
+        } else {
+            const section = materialTypes[sourceType]?.path;
+            if (!section) return "";
+            url = new URL("/" + section + "/" + raw, MATERIAL_ORIGIN);
+            if (!url.pathname.endsWith("/")) url.pathname += "/";
+        }
+        return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+    } catch {
+        return "";
+    }
+}
+
+function mapMaterial(material, score = material?.score) {
+    if (!material || typeof material !== "object" || !material.material_id) {
+        throw new Error("У материала отсутствует material_id");
+    }
+
+    const id = String(material.material_id);
+    const sourceType = material.source_type || id.split(":")[0];
+    const info = materialTypes[sourceType];
+    const topicTitles = labelTitles(material.topics);
+    const minutes = Number.isFinite(material.duration_minutes) && material.duration_minutes > 0
+        ? material.duration_minutes : null;
+    const complexity = Number.isFinite(material.complexity_score)
+        && material.complexity_score >= 0 && material.complexity_score <= 1
+        ? material.complexity_score : null;
+
+    return {
+        id,
+        sourceType,
+        title: plainText(material.title) || "Материал без названия",
+        desc: plainText(material.description),
+        type: info?.title || "Материал",
+        topic: topicTitles[0] || "Для бизнеса",
+        topicTitles,
+        minutes,
+        time: minutes === null ? "Время не указано" : Math.ceil(minutes) + " мин.",
+        complexity,
+        level: complexity === null ? "Сложность не оценена" : "Сложность: " + complexity.toFixed(2),
+        url: materialUrl(material.url, sourceType),
+        art: info?.art || "growth",
+        action: info?.action || "Открыть материал",
+        explanation: plainText(material.explanation),
+        score: Number.isFinite(score) ? score : null,
+    };
+}
+
+function parseSearchResponse(data) {
+    // Поддерживаем текущие пары и компактный ответ {items: [...]}.
+    const items = Array.isArray(data) ? data : data?.items;
+    if (!Array.isArray(items)) throw new Error("Неизвестный формат ответа поиска");
+    const seen = new Set();
+    return items.map((item) => Array.isArray(item)
+        ? mapMaterial(item[0], item[1])
+        : mapMaterial(item)
+    ).filter((material) => {
+        if (seen.has(material.id)) return false;
+        seen.add(material.id);
+        return true;
+    });
+}
+
+function restoreFavorites() {
+    const records = read("alpha-saved-materials", []);
+    if (!Array.isArray(records)) return;
+    for (const item of records) {
+        if (!item || typeof item.id !== "string" || !saved.has(item.id)) continue;
+        const material = mapMaterial({
+            material_id: item.id,
+            source_type: item.sourceType,
+            title: item.title,
+            description: item.desc,
+            topics: Array.isArray(item.topicTitles)
+                ? item.topicTitles.map((title) => ({ title })) : [],
+            duration_minutes: item.minutes,
+            complexity_score: item.complexity,
+            url: item.url,
+            explanation: item.explanation,
+            score: item.score,
+        });
+        knownMaterials.set(material.id, material);
+    }
+}
+
+function saveFavorites() {
+    write("alpha-saved", [...saved]);
+    write("alpha-saved-materials", [...saved]
+        .map((id) => knownMaterials.get(id)).filter(Boolean));
+}
+
+function reason(material) {
+    if (material.explanation) return material.explanation;
+    if (material.topicTitles.length) {
+        return "Темы материала: " + material.topicTitles.join(", ") + ".";
+    }
+    return "Материал найден системой рекомендаций по вашему запросу.";
+}
+
+function bookmarkIcon(filled) {
+    return '<svg viewBox="0 0 18 21" fill="' + (filled ? "currentColor" : "none")
+        + '" stroke="currentColor" stroke-width="1.4" aria-hidden="true">'
+        + '<path d="M4 2h10a1 1 0 0 1 1 1v15l-6-4-6 4V3a1 1 0 0 1 1-1Z"/></svg>';
+}
+
+function createCard(material) {
+    const card = document.createElement("article");
+    card.className = "card";
+    // В шаблоне только статическая разметка. Данные API вставляем через textContent.
+    card.innerHTML = [
+        '<div class="cover"><img width="400" height="220" alt="">',
+        '<span class="cover-label"></span><button class="bookmark"></button></div>',
+        '<div class="card-body"><div class="card-meta"></div><h3><a></a></h3>',
+        '<p class="card-desc"></p><div class="reason">',
+        '<div class="reason-title"><span>✱</span><span class="reason-heading"></span></div><p></p></div>',
+        '<div class="card-bottom"><span>На Альфа-Курсе</span>',
+        '<a class="material-link"><span class="action-text"></span><span>',
+        arrow, '</span></a></div></div>',
+    ].join("");
+
+    card.querySelector(".cover img").src = "assets/" + material.art + ".svg";
+    card.querySelector(".cover-label").textContent = material.topic;
+    card.querySelector(".card-meta").textContent = [
+        material.type, material.time, material.level,
+    ].join(" · ");
+    card.querySelector("h3 a").textContent = material.title;
+    const description = card.querySelector(".card-desc");
+    const showDescription = material.desc.length > 0
+        && material.desc.length <= MAX_DESCRIPTION_LENGTH;
+    description.hidden = !showDescription;
+    if (showDescription) description.textContent = material.desc;
+    card.querySelector(".reason-heading").textContent = material.explanation
+        ? "Почему рекомендуем" : "О материале";
+    card.querySelector(".reason p").textContent = reason(material);
+    card.querySelector(".action-text").textContent = material.action;
+
+    const titleLink = card.querySelector("h3 a");
+    const actionLink = card.querySelector(".material-link");
+    if (material.url) {
+        for (const link of [titleLink, actionLink]) {
+            link.href = material.url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+        }
+    } else {
+        actionLink.hidden = true;
+    }
+
+    const bookmark = card.querySelector(".bookmark");
+    const isSaved = saved.has(material.id);
+    bookmark.classList.toggle("saved", isSaved);
+    bookmark.setAttribute("aria-pressed", String(isSaved));
+    bookmark.setAttribute("aria-label", (isSaved ? "Убрать из избранного: " : "Сохранить: ") + material.title);
+    bookmark.innerHTML = bookmarkIcon(isSaved);
+    bookmark.onclick = () => {
+        if (saved.has(material.id)) {
+            saved.delete(material.id);
+            toast("Материал удалён из избранного");
+        } else {
+            saved.add(material.id);
+            knownMaterials.set(material.id, material);
+            toast("Материал сохранён в избранное");
+        }
+        saveFavorites();
+        render();
+    };
+    return card;
+}
+
+function render() {
+    const source = view === "saved"
+        ? [...saved].map((id) => knownMaterials.get(id)).filter(Boolean)
+        : catalog;
+    const results = source.filter((material) =>
+        (type === "all" || material.type === type)
+        && (!$("#shortOnly").checked || (material.minutes !== null && material.minutes <= 30))
+    );
+    // Не пересортировываем ответ API: его порядок — результат нашей рекомендательной системы.
+    $("#cards").replaceChildren(...results.map(createCard));
+    $("#savedCount").textContent = saved.size;
+    $("#resultCount").textContent = results.length;
+    $("#clearSearch").hidden = !$("#query").value;
+    $("#cards").classList.toggle("loading", loading && view === "all");
+    $("#cards").setAttribute("aria-busy", String(loading && view === "all"));
+
+    const isSaved = view === "saved";
+    $("#resultsTitle").childNodes[0].textContent = isSaved ? "Ваше избранное "
+        : query ? "Вот что поможет " : "С чего начнём? ";
+    $("#resultKicker").textContent = isSaved ? "СОХРАНЁННЫЕ МАТЕРИАЛЫ" : "ОТ ЗАДАЧИ К РЕШЕНИЮ";
+    $("#resultsSubtitle").textContent = isSaved ? "Материалы, которые вы сохранили"
+        : query ? "По запросу «" + query + "»" : "Опишите задачу — найдём подходящие материалы";
+    $("#profileSummaryText").textContent = profile
+        ? "Формат: " + profile.format + " · " + profile.time
+            + ". Темы и уровень сохранены в анкете; поиск выполняется по вашему запросу."
+        : "Введите запрос или выберите пример. Анкету можно заполнить позже.";
+    $("#status").textContent = loading && !isSaved ? "Подбираем материалы"
+        : searchError && !isSaved ? searchError : "Найдено материалов: " + results.length;
+
+    $("#empty").hidden = results.length > 0 || (loading && !isSaved);
+    $("#empty h3").textContent = searchError && !isSaved ? "Не удалось выполнить поиск"
+        : isSaved ? "Здесь пока нет материалов" : query ? "Материалы не найдены" : "С чего начнём?";
+    $("#emptyText").textContent = isSaved
+        ? "Сохраняйте материалы из выдачи кнопкой закладки на карточке."
+        : searchError || (!query ? "Введите запрос или нажмите на один из примеров выше."
+            : source.length ? "Попробуйте другой формат или отключите фильтр «До 30 минут»."
+                : "Попробуйте уточнить запрос или сформулировать его иначе.");
+    $("#resetFilters").textContent = searchError && !isSaved ? "Попробовать снова"
+        : isSaved ? "К рекомендациям" : !query ? "Попробовать пример" : "Сбросить фильтры";
+
+    $$(".nav").forEach((button) => button.classList.toggle("active",
+        button.id === (isSaved ? "savedNav" : "recommendNav")));
+    $$("[data-type]").forEach((button) => button.classList.toggle("active",
+        button.dataset.type === type));
+}
+
+function toast(message) {
+    $("#toast").textContent = message;
+    $("#toast").classList.add("visible");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => $("#toast").classList.remove("visible"), 2500);
+}
+
+function setSearchLoading(value) {
+    loading = value;
+    $(".search-button").disabled = value;
+    $(".search-button span").textContent = value ? "Подбираем…" : "Подобрать материалы";
+}
+
+async function performSearch() {
+    const text = $("#query").value.trim().slice(0, MAX_QUERY_LENGTH);
+    if (!text) {
+        toast("Введите запрос");
+        $("#query").focus();
+        return;
+    }
+
+    activeSearch?.abort();
+    const controller = new AbortController();
+    activeSearch = controller;
+    query = text;
+    view = "all";
+    catalog = [];
+    searchError = "";
+    setSearchLoading(true);
+    render();
+
+    try {
+        const url = new URL(SEARCH_PATH, window.location.href);
+        url.searchParams.set("query", text);
+        const response = await fetch(url, {
+            signal: controller.signal,
+            headers: { Accept: "application/json" },
+        });
+        if (!response.ok) throw new Error("HTTP " + response.status + " при поиске");
+
+        const data = await response.json();
+        if (activeSearch !== controller) return;
+        catalog = parseSearchResponse(data);
+        for (const material of catalog) knownMaterials.set(material.id, material);
+        saveFavorites();
+    } catch (error) {
+        if (activeSearch !== controller || controller.signal.aborted) return;
+        console.error("Не удалось получить рекомендации:", error);
+        searchError = "Не удалось получить рекомендации. Проверьте доступность сервиса и повторите поиск.";
+        toast("Не удалось получить рекомендации");
+    } finally {
+        if (activeSearch === controller) {
+            activeSearch = null;
+            setSearchLoading(false);
+            render();
+        }
+    }
+}
+
+function clearSearch() {
+    activeSearch?.abort();
+    activeSearch = null;
+    setSearchLoading(false);
+    $("#query").value = "";
+    query = "";
+    catalog = [];
+    searchError = "";
+    view = "all";
+    render();
+    $("#query").focus();
+}
+
+function applyProfileFilters() {
+    type = ["Курс", "Статья"].includes(profile?.format) ? profile.format : "all";
+    $("#shortOnly").checked = profile?.time === "Коротко, до 30 минут";
+}
+
+function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (character) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    })[character]);
+}
+
+function radio(name, value, title, subtitle = "") {
+    return '<label class="choice"><input type="radio" name="' + escapeHtml(name)
+        + '" value="' + escapeHtml(value) + '" ' + (draft[name] === value ? "checked" : "")
+        + ' required><span>' + escapeHtml(title)
+        + (subtitle ? "<small>" + escapeHtml(subtitle) + "</small>" : "") + "</span></label>";
+}
+
+function openProfile() {
+    step = 0;
+    draft = profile ? structuredClone(profile) : {
+        role: "", topics: [], level: "Начальный", format: "Любой", time: "В своём темпе",
+    };
+    // Анкета необязательна: текущий API умеет искать без профиля пользователя.
+    $("#closeOnboarding").hidden = false;
+    showStep();
+    if (!$("#onboarding").open) $("#onboarding").showModal();
+}
+
+function showStep() {
+    $("#stepLabel").textContent = "ШАГ " + (step + 1) + " ИЗ 3";
+    $("#progressBar").style.width = ((step + 1) / 3 * 100) + "%";
+    $("#backStep").hidden = step === 0;
+    $("#nextStep").innerHTML = step === 2
+        ? 'Сохранить настройки <span>' + arrow + "</span>" : "Продолжить <span>→</span>";
+
+    if (step === 0) {
+        $("#stepContent").innerHTML = [
+            '<h2 id="onboardingTitle">На каком вы этапе?</h2>',
+            "<p>Сохраним ответы в вашем профиле этого браузера.</p><div class=\"choices\">",
+            radio("role", "Только планирую бизнес", "Хочу начать своё дело", "Ищу идею и готовлюсь к запуску"),
+            radio("role", "Развиваю свой бизнес", "Уже развиваю бизнес", "Хочу найти новые точки роста"),
+            radio("role", "Работаю в команде", "Работаю в команде", "Развиваю навыки для работы"),
+            "</div>",
+        ].join("");
+    } else if (step === 1) {
+        $("#stepContent").innerHTML = [
+            '<h2 id="onboardingTitle">Что хотите прокачать?</h2>',
+            "<p>Темы и уровень сохраним в анкете. Для поиска опишите задачу в строке запроса.</p>",
+            '<div class="topic-choices">',
+            ...topics.map((title) => '<label class="topic-choice"><input name="topics" type="checkbox" value="'
+                + escapeHtml(title) + '" ' + (draft.topics.includes(title) ? "checked" : "")
+                + "><span>" + escapeHtml(title) + "</span></label>"),
+            '</div><label class="form-label" for="level">Ваш уровень знаний в этих темах</label>',
+            '<select class="select-control" id="level" name="level">',
+            ...["Начальный", "Средний", "Продвинутый"].map((level) => "<option "
+                + (draft.level === level ? "selected" : "") + ">" + level + "</option>"),
+            "</select>",
+        ].join("");
+    } else {
+        $("#stepContent").innerHTML = [
+            '<h2 id="onboardingTitle">Как вам удобнее учиться?</h2>',
+            "<p>Применим формат и время как фильтры найденных материалов.</p><div class=\"choices\">",
+            radio("format", "Любой", "Любой формат"),
+            radio("format", "Курс", "Проходить курсы"),
+            radio("format", "Статья", "Читать статьи"),
+            '</div><label class="form-label" for="studyTime">Сколько времени готовы выделять?</label>',
+            '<select id="studyTime" class="select-control" name="time">',
+            ...["В своём темпе", "Коротко, до 30 минут"].map((time) => "<option "
+                + (draft.time === time ? "selected" : "") + ">" + time + "</option>"),
+            "</select>",
+        ].join("");
+    }
+    $("#stepHint").textContent = "Можно изменить ответы позже или закрыть анкету и перейти к поиску.";
+}
+
+function capture() {
+    const form = new FormData($("#onboardingForm"));
+    if (step === 0) draft.role = form.get("role");
+    if (step === 1) {
+        draft.topics = form.getAll("topics").filter((title) => topics.includes(title));
+        draft.level = form.get("level");
+    }
+    if (step === 2) {
+        draft.format = form.get("format");
+        draft.time = form.get("time");
+    }
+}
+
+function initialize() {
+    if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
+        profile = null;
+    } else {
+        profile = {
+            role: typeof profile.role === "string" ? profile.role : "",
+            topics: Array.isArray(profile.topics)
+                ? profile.topics.filter((title) => topics.includes(title)) : [],
+            level: ["Начальный", "Средний", "Продвинутый"].includes(profile.level) ? profile.level : "Начальный",
+            format: ["Любой", "Курс", "Статья"].includes(profile.format) ? profile.format : "Любой",
+            time: profile.time === "Коротко, до 30 минут" ? profile.time : "В своём темпе",
+        };
+    }
+    restoreFavorites();
+    applyProfileFilters();
+    $("#query").maxLength = MAX_QUERY_LENGTH;
+
+    $("#searchForm").onsubmit = (event) => { event.preventDefault(); performSearch(); };
+    $("#query").oninput = () => { $("#clearSearch").hidden = !$("#query").value; };
+    $("#clearSearch").onclick = clearSearch;
+    $$("[data-query]").forEach((button) => {
+        button.onclick = () => { $("#query").value = button.dataset.query; performSearch(); };
+    });
+    $$("[data-type]").forEach((button) => {
+        button.onclick = () => { type = button.dataset.type; render(); };
+    });
+    $("#shortOnly").onchange = render;
+    $("#resetFilters").onclick = () => {
+        if (view === "saved") {
+            view = "all";
+        } else if (searchError) {
+            performSearch();
+            return;
+        } else if (!query) {
+            $("#query").value = $("[data-query]").dataset.query;
+            performSearch();
+            return;
+        } else {
+            type = "all";
+            $("#shortOnly").checked = false;
+        }
+        render();
+    };
+    $("#savedNav").onclick = () => {
+        view = "saved";
+        render();
+        $(".results").scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    $("#recommendNav").onclick = () => { view = "all"; render(); };
+
+    $("#onboardingForm").onsubmit = (event) => {
+        event.preventDefault();
+        capture();
+        if (step === 0 && !draft.role) {
+            $("#stepHint").textContent = "Выберите ваш этап.";
+            return;
+        }
+        if (step === 1 && !draft.topics.length) {
+            $("#stepHint").textContent = "Выберите хотя бы одну тему.";
+            return;
+        }
+        if (step < 2) {
+            step += 1;
+            showStep();
+            $("#stepContent h2").setAttribute("tabindex", "-1");
+            $("#stepContent h2").focus();
+        } else {
+            profile = structuredClone(draft);
+            write("alpha-profile", profile);
+            applyProfileFilters();
+            $("#onboarding").close();
+            render();
+            toast("Настройки сохранены");
+        }
+    };
+    $("#backStep").onclick = () => { capture(); step -= 1; showStep(); };
+    $("#closeOnboarding").onclick = () => $("#onboarding").close();
+    $("#profileBtn").onclick = openProfile;
+    $("#editProfile").onclick = openProfile;
+
+    // Подписи соответствуют реальному поиску, а не встроенному демо-каталогу.
+    $("footer > span").textContent = "Прототип для хакатона · Материалы Альфа-Курса";
+    $(".catalog-note p span").textContent = "Показываем тематику материала и пояснение, если его передала система.";
+    render();
+    if (!profile) openProfile();
+}
+
+initialize();

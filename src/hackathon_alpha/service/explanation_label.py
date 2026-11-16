@@ -11,18 +11,18 @@ TITLE_ALIASES = {
 
 
 def explanation_template(crossed_labels_name, unique_labels_name):
-    if len(crossed_labels_name) == 0 and len(unique_labels_name) == 0:
-        return ""
-    elif len(unique_labels_name) == 0:
-        return (
-            f"Мы рекомендуем данный материал из-за совпавших тем: {', '.join(crossed_labels_name)}"
-        )
-    elif len(crossed_labels_name) == 0:
-        return (
-            f"В данном материале найдёте теорию по следующим темам {', '.join(unique_labels_name)}"
-        )
-    else:
-        return f"Мы рекомендуем данный материал из-за совпавших тем: {', '.join(crossed_labels_name)}. Также в данном материале вы найдёте следующие темы: {', '.join(unique_labels_name)}"
+    if crossed_labels_name:
+        text = "Общие темы: " + ", ".join(crossed_labels_name[:2])
+
+        if unique_labels_name:
+            text += ". Также: " + unique_labels_name[0]
+
+        return text + "."
+
+    if unique_labels_name:
+        return "Темы: " + ", ".join(unique_labels_name[:3]) + "."
+
+    return ""
 
 
 def clean_label_title(value):

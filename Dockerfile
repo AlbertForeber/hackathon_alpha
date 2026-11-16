@@ -16,6 +16,7 @@ RUN uv sync --locked --no-dev --no-cache --no-install-project
 
 COPY README.md ./
 COPY src/ ./src/
+COPY frontend/ ./frontend/
 
 # Зависимости уже установлены; теперь устанавливаем сам пакет приложения.
 RUN uv sync --locked --no-dev --no-cache
