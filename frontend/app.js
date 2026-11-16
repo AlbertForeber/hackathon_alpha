@@ -8,6 +8,7 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 const SEARCH_PATH = "/api/search";
 const MATERIAL_ORIGIN = "https://kurs.alfabank.ru";
 const MAX_QUERY_LENGTH = 300;
+const MAX_DESCRIPTION_LENGTH = 300;
 const topics = [
     "Маркетинг и продажи", "Финансы", "Управление командой",
     "ИИ и технологии", "Старт бизнеса", "Клиентский сервис",
@@ -220,7 +221,11 @@ function createCard(material) {
         material.type, material.time, material.level,
     ].join(" · ");
     card.querySelector("h3 a").textContent = material.title;
-    card.querySelector(".card-desc").textContent = material.desc;
+    const description = card.querySelector(".card-desc");
+    const showDescription = material.desc.length > 0
+        && material.desc.length <= MAX_DESCRIPTION_LENGTH;
+    description.hidden = !showDescription;
+    if (showDescription) description.textContent = material.desc;
     card.querySelector(".reason-heading").textContent = material.explanation
         ? "Почему рекомендуем" : "О материале";
     card.querySelector(".reason p").textContent = reason(material);
