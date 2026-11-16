@@ -2,6 +2,7 @@ import logging
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import FastAPI, Query
 from fastapi.staticfiles import StaticFiles
@@ -11,6 +12,7 @@ from hackathon_alpha.service.client import main_system_client
 from hackathon_alpha.service.explanation_label import explanation_label_generation
 from hackathon_alpha.service.query import reciprocal_rank_fusion
 from hackathon_alpha.service.refresh import run_refresh
+from hackathon_alpha.service.user_expertise_refresh import refresh_user_expertise
 
 logging.basicConfig(
     level=logging.INFO,
@@ -37,8 +39,8 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/entities")
-async def entities(uuid: str = Query(None)):
+@app.get("/refresh")
+async def refresh():
     await run_refresh()
 
 
