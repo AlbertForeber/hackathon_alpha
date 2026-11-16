@@ -36,7 +36,8 @@ async def reciprocal_rank_fusion(req: SearchRequest) -> list[tuple[Material, flo
         rrf = calculate_rrf(relevant_materials, relevant_material_fragments)
         mats = await get_materials_by_ids(session, [x[0] for x in rrf])
 
-        return [(mats[material_id], score) for material_id, score in rrf]
+        # Доступность могла измениться после поиска кандидатов; такие ID пропускаем.
+        return [(mats[material_id], score) for material_id, score in rrf if material_id in mats]
 
 
 async def rerank_materials_for_user(
