@@ -23,6 +23,11 @@ const materialTypes = {
     glossary: { title: "Глоссарий", path: "vocabulary", art: "chart", action: "Читать определение" },
     calculators: { title: "Калькулятор", path: "calculators", art: "finance", action: "Открыть калькулятор" },
 };
+const accessTypes = {
+    open: "Бесплатные",
+    subscription: "По подписке",
+    paid: "Платные",
+};
 const titleAliases = {
     "Маркeтплейсы": "Маркетплейсы",
     "Постановка целeй": "Постановка целей",
@@ -253,6 +258,9 @@ function mapMaterial(material, score = material?.score) {
     return {
         id,
         sourceType,
+        // Не определяем условия доступа по цене или описанию.
+        accessType: Object.hasOwn(accessTypes, material.access_type)
+            ? material.access_type : null,
         title: plainText(material.title) || "Материал без названия",
         desc: plainText(material.description),
         type: info?.title || "Материал",
@@ -293,6 +301,7 @@ function restoreFavorites() {
         const material = mapMaterial({
             material_id: item.id,
             source_type: item.sourceType,
+            access_type: item.accessType,
             title: item.title,
             description: item.desc,
             topics: Array.isArray(item.topicTitles)
@@ -395,9 +404,22 @@ function render() {
     const source = view === "saved"
         ? [...saved].map((id) => knownMaterials.get(id)).filter(Boolean)
         : catalog;
+    const accessFilter = $("#accessType");
+    const accessApplicable = ["Курс", "Статья"].includes(type);
+    const hasAccessData = source.some((material) =>
+        material.type === type && material.accessType !== null
+    );
+    $("#accessFilter").hidden = !accessApplicable;
+    accessFilter.disabled = !accessApplicable || !hasAccessData;
+    $("#accessFilterHint").hidden = !accessApplicable || hasAccessData
+        || !source.some((material) => material.type === type);
+    if (accessFilter.disabled) accessFilter.value = "all";
+
     const results = source.filter((material) =>
         (type === "all" || material.type === type)
         && (!$("#shortOnly").checked || (material.minutes !== null && material.minutes <= 30))
+        && (!accessApplicable || accessFilter.value === "all"
+            || material.accessType === accessFilter.value)
     );
     // Не пересортировываем ответ API: его порядок — результат нашей рекомендательной системы.
     $("#cards").replaceChildren(...results.map(createCard));
@@ -426,7 +448,7 @@ function render() {
     $("#emptyText").textContent = isSaved
         ? "Сохраняйте материалы из выдачи кнопкой закладки на карточке."
         : searchError || (!query ? "Введите запрос или нажмите на один из примеров выше."
-            : source.length ? "Попробуйте другой формат или отключите фильтр «До 30 минут»."
+            : source.length ? "Попробуйте другой формат, выберите все условия доступа или отключите фильтр «До 30 минут»."
                 : "Попробуйте уточнить запрос или сформулировать его иначе.");
     $("#resetFilters").textContent = searchError && !isSaved ? "Попробовать снова"
         : isSaved ? "К рекомендациям" : !query ? "Попробовать пример" : "Сбросить фильтры";
@@ -644,6 +666,7 @@ function initialize() {
         button.onclick = () => { type = button.dataset.type; render(); };
     });
     $("#shortOnly").onchange = render;
+    $("#accessType").onchange = render;
     $("#resetFilters").onclick = () => {
         if (view === "saved") {
             view = "all";
@@ -656,6 +679,7 @@ function initialize() {
             return;
         } else {
             type = "all";
+            $("#accessType").value = "all";
             $("#shortOnly").checked = false;
         }
         render();

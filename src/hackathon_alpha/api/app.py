@@ -16,6 +16,7 @@ from hackathon_alpha.repository.db.engine import sessionLocal
 from hackathon_alpha.repository.user_expertise_crud import get_demo_users
 from hackathon_alpha.service.client import main_system_client
 from hackathon_alpha.service.explanation_label import explanation_label_generation
+from hackathon_alpha.service.material_access import load_material_access_types
 from hackathon_alpha.service.query import pipeline
 from hackathon_alpha.service.refresh import run_refresh
 from hackathon_alpha.service.user_expertise_refresh import refresh_user_expertise
@@ -138,6 +139,10 @@ async def frontend_search(query: SearchQuery, user_id: UUID = Query(...)):
         UserRequest(request=SearchRequest(query=query.strip()), user_id=user_id)
     )
 
+    access_types = await load_material_access_types(
+        [material.material_id for material, _ in ranked]
+    )
+
     explanations = {
         material.material_id: explanation
         for material, explanation in explanation_label_generation(
@@ -156,6 +161,7 @@ async def frontend_search(query: SearchQuery, user_id: UUID = Query(...)):
                 "url": material.url,
                 "duration_minutes": material.duration_minutes,
                 "complexity_score": material.complexity_score,
+                "access_type": access_types.get(material.material_id),
                 "topics": [
                     {"id": str(topic.id), "title": topic.title} for topic in material.topics
                 ],
