@@ -4,7 +4,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query
 
+from hackathon_alpha.contracts import SearchRequest, UserRequest
 from hackathon_alpha.service.client import main_system_client
+from hackathon_alpha.service.query import reciprocal_rank_fusion
 from hackathon_alpha.service.refresh import run_refresh
 
 logging.basicConfig(
@@ -35,3 +37,8 @@ async def health() -> dict[str, str]:
 @app.get("/entities")
 async def entities(uuid: str = Query(None)):
     await run_refresh()
+
+
+@app.get("/search")
+async def search(query: str = Query(None)):
+    return await reciprocal_rank_fusion(UserRequest(request=SearchRequest(query=query)))

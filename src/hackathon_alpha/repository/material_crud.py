@@ -1,6 +1,6 @@
 from collections import defaultdict
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -91,3 +91,45 @@ async def upsert_material_fragments(
         set_=updates,
     )
     await session.execute(stmt)
+
+
+async def material_vector_cosine_search(
+    session: AsyncSession, query: list[float], limit: int = 30
+) -> list[tuple[str, float]]:
+    stmt = (
+        select(
+            MaterialModel.material_id,
+            MaterialModel.embedding.cosine_distance(query).label("distance"),
+        )
+        .order_by("distance")
+        .limit(limit)
+    )
+
+    result = await session.execute(stmt)
+    return [(model, float(distance)) for model, distance in result.all()]
+
+
+async def material_fragment_vector_cosine_search(
+    session: AsyncSession, query: list[float], limit: int = 30
+) -> list[tuple[str, float]]:
+    stmt = (
+        select(
+            MaterialFragmentModel.material_id,
+            MaterialFragmentModel.embedding.cosine_distance(query).label("distance"),
+        )
+        .order_by("distance")
+        .limit(limit)
+    )
+
+    result = await session.execute(stmt)
+    return [(model, float(distance)) for model, distance in result.all()]
+
+
+async def get_materials_by_ids(session: AsyncSession, ids: list[str]) -> dict[str, Material]:
+    stmt = select(MaterialModel).where(MaterialModel.material_id.in_(ids))
+
+    result = await session.execute(stmt)
+    return {
+        model.material_id: Material.model_validate(model, from_attributes=True)
+        for model in result.scalars().all()
+    }
