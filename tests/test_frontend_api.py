@@ -15,7 +15,7 @@ for name in ("DATABASE_NAME", "DATABASE_USER", "DATABASE_PASSWORD"):
 from hackathon_alpha.contracts import Label, Material, SearchRequest, UserRequest
 from hackathon_alpha.repository import user_expertise_crud
 from hackathon_alpha.repository.models import UserExpertise
-from hackathon_alpha.service import query
+from hackathon_alpha.service import onboarding, query
 
 api = importlib.import_module("hackathon_alpha.api.app")
 USER_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -214,3 +214,76 @@ class PersonalizationTests(unittest.IsolatedAsyncioTestCase):
                 UserRequest(request=SearchRequest(query="Продажи"), user_id=USER_ID)
             )
         self.assertEqual(ranked, candidates[:10])
+
+
+class OnboardingTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api.app, raise_app_exceptions=False),
+            base_url="http://test",
+        )
+        self.session = session_context()
+        self.factory = MagicMock(return_value=self.session)
+        self.factory.begin.return_value = self.session
+        self.patch = patch.object(api, "sessionLocal", self.factory)
+        self.patch.start()
+
+    async def asyncTearDown(self):
+        self.patch.stop()
+        await self.client.aclose()
+
+    async def test_topics_come_from_catalog_with_real_ids(self):
+        topics = [{"id": str(TOPIC_ID), "title": "Продажи"}]
+        with patch.object(api, "get_onboarding_topics", AsyncMock(return_value=topics)):
+            response = await self.client.get("/api/onboarding/topics")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"items": topics})
+
+    async def test_levels_save_without_courses_and_duplicate_topics_are_deduplicated(self):
+        topics = [{"id": str(TOPIC_ID), "title": "Продажи"}]
+        for level, flag in (("beginner", -1), ("intermediate", 0), ("advanced", 1)):
+            with (
+                self.subTest(level=level),
+                patch.object(onboarding, "get_onboarding_topics", AsyncMock(return_value=topics)),
+                patch.object(onboarding, "save_onboarding_expertise", AsyncMock()) as save,
+            ):
+                response = await self.client.put(
+                    f"/api/users/{USER_ID}/expertise",
+                    json={"topic_ids": [str(TOPIC_ID), str(TOPIC_ID)], "level": level},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["user_id"], str(USER_ID))
+                self.assertEqual(response.json()["topic_ids"], [str(TOPIC_ID)])
+                self.assertEqual(response.json()["expertise_flag"], flag)
+                save.assert_awaited_once_with(self.session, USER_ID, [TOPIC_ID], flag)
+                self.factory.begin.assert_called()
+
+    async def test_invalid_answers_do_not_write(self):
+        cases = [
+            {"topic_ids": [], "level": "beginner"},
+            {"topic_ids": ["invalid"], "level": "beginner"},
+            {"topic_ids": [str(TOPIC_ID)], "level": "unknown"},
+            {"topic_ids": [str(TOPIC_ID)]},
+        ]
+        with patch.object(api, "save_user_onboarding", AsyncMock()) as save:
+            for answers in cases:
+                with self.subTest(answers=answers):
+                    response = await self.client.put(
+                        f"/api/users/{USER_ID}/expertise", json=answers
+                    )
+                    self.assertEqual(response.status_code, 422)
+                    self.assertEqual(response.json()["error"]["code"], "validation_error")
+            save.assert_not_awaited()
+
+    async def test_unknown_catalog_topic_is_rejected_before_write(self):
+        with (
+            patch.object(onboarding, "get_onboarding_topics", AsyncMock(return_value=[])),
+            patch.object(onboarding, "save_onboarding_expertise", AsyncMock()) as save,
+        ):
+            response = await self.client.put(
+                f"/api/users/{USER_ID}/expertise",
+                json={"topic_ids": [str(TOPIC_ID)], "level": "advanced"},
+            )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["fields"][0]["field"], "topic_ids")
+        save.assert_not_awaited()

@@ -1,6 +1,6 @@
 from collections import defaultdict
 
-from sqlalchemy import Boolean, Column, MetaData, String, Table, select, text
+from sqlalchemy import Boolean, Column, MetaData, String, Table, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,11 +20,6 @@ catalog_material_ids = select(material_access.c.material_id).where(
     material_access.c.is_catalog_candidate.is_(True)
 )
 
-q = """
-SELECT material_id, text_hash FROM {table_name}
-WHERE material_id = ANY(CAST(:ids AS text[]))
-"""
-
 qp = """
 SELECT material_id, fragment_order, text_hash FROM {table_name}
 WHERE material_id = ANY(CAST(:ids AS text[]))
@@ -42,13 +37,12 @@ async def get_text_hashes_by_ids(session: AsyncSession, ids: list[str]) -> dict[
     if not ids:
         return {}
 
-    # query = text(q.format(table_name=APP_SCHEME_NAME + ".materials")).bindparams(
-    #     bindparam("ids", expanding=True)
-    # )
-    query = text(q.format(table_name=APP_SCHEMA_NAME + ".material_fragments"))
-    result = await session.execute(query, {"ids": ids})
-
-    return {row["material_id"]: row["text_hash"] for row in result.mappings()}
+    result = await session.execute(
+        select(MaterialModel.material_id, MaterialModel.text_hash).where(
+            MaterialModel.material_id.in_(ids)
+        )
+    )
+    return dict(result.all())
 
 
 async def get_fragment_text_hashes_by_ids(
@@ -108,6 +102,32 @@ async def upsert_material_fragments(
         set_=updates,
     )
     await session.execute(stmt)
+
+
+async def update_material_metadata(session: AsyncSession, rows: list[dict]) -> None:
+    """Обновляет существующие карточки без перезаписи их эмбеддингов.
+
+    Отсутствующие поля (в том числе complexity_score) сохраняют прежнее значение.
+    SQLAlchemy выполняет пакетный UPDATE по material_id для каждого словаря.
+    """
+    if not rows:
+        return
+    protected = {"source_type", "source_id", "embedding", "embedding_model"}
+    await session.execute(
+        update(MaterialModel),
+        [{key: value for key, value in row.items() if key not in protected} for row in rows],
+    )
+
+
+async def update_fragment_metadata(session: AsyncSession, rows: list[dict]) -> None:
+    """Обновляет ссылки и версию подготовки без INSERT и изменения текста/вектора."""
+    if not rows:
+        return
+    fields = {"material_id", "fragment_order", "source_refs", "preparation_version"}
+    await session.execute(
+        update(MaterialFragmentModel),
+        [{key: value for key, value in row.items() if key in fields} for row in rows],
+    )
 
 
 async def material_vector_cosine_search(

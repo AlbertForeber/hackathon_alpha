@@ -66,6 +66,7 @@ def create_materials(
 
         if text_hashed == material_hashes.get(draft["material_id"]):
             target = Material(**draft).model_dump(
+                mode="json",
                 exclude={
                     "embedding",
                     "embedding_model",

@@ -1,6 +1,5 @@
 import logging
 from hashlib import sha256
-from itertools import chain
 from time import perf_counter
 from uuid import UUID
 
@@ -11,6 +10,8 @@ from hackathon_alpha.repository.log_crud import add_log, get_last_entity_update
 from hackathon_alpha.repository.material_crud import (
     get_fragment_text_hashes_by_ids,
     get_text_hashes_by_ids,
+    update_fragment_metadata,
+    update_material_metadata,
     upsert_material_fragments,
     upsert_materials,
 )
@@ -109,8 +110,10 @@ async def run_refresh():
 
                     await create_embeddings_for_mats(mat_to_emb, fraq_to_emb)
 
-                    await upsert_materials(session, list(chain(mat_to_emb, mat_to_ups)))
-                    await upsert_material_fragments(session, list(chain(fraq_to_emb + fraq_to_ups)))
+                    await upsert_materials(session, mat_to_emb)
+                    await update_material_metadata(session, mat_to_ups)
+                    await upsert_material_fragments(session, fraq_to_emb)
+                    await update_fragment_metadata(session, fraq_to_ups)
 
                     after_id = entities[-1].source_id
                     n_updated += len(entities)

@@ -38,27 +38,27 @@ services:
         condition: service_healthy
 
   # Эмбеддер запускается на хосте на порту 8001; см. README.md.
-  # model:
-  #   container_name: alpha-model
-  #   build:
-  #     context: ./services/embedder
-  #     dockerfile: Dockerfile
-  #
-  #   init: true
-  #
-  #   healthcheck:
-  #     test:
-  #       - CMD
-  #       - python
-  #       - -c
-  #       - >-
-  #         import urllib.request;
-  #         urllib.request.urlopen(
-  #         'http://127.0.0.1:8000/health', timeout=2)
-  #     interval: 1m
-  #     timeout: 3m
-  #     retries: 3
-  #     start_period: 10s
+  model:
+    container_name: alpha-model
+    build:
+      context: ./services/embedder
+      dockerfile: Dockerfile
+  
+    init: true
+  
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen(
+          'http://127.0.0.1:8000/health', timeout=2)
+      interval: 1m
+      timeout: 3m
+      retries: 3
+      start_period: 10s
 
   database:
     container_name: alpha-postgres
