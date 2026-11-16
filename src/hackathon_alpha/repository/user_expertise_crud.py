@@ -1,5 +1,6 @@
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from hackathon_alpha.repository.models import UserExpertise
 
@@ -112,19 +113,16 @@ async def replace_user_expertise(session, rows):
         await session.execute(stmt)
 
 
-async def get_user_expertise(session, user_id):
-    result = await session.execute(
-        text("""
-            SELECT
-                taxonomy_type,
-                taxonomy_id,
-                completed_course_count,
-                expertise_score,
-                expertise_flag
-            FROM reco.user_taxonomy_expertise
-            WHERE user_id = CAST(:user_id AS uuid)
-        """),
-        {"user_id": str(user_id)},
-    )
+async def get_user_expertise_with_hierarchy(
+    session: AsyncSession, user_id: str
+) -> dict[str, dict[str, UserExpertise]]:
+    hierarchy = {"tag": dict(), "topic": dict()}
 
-    return [dict(row) for row in result.mappings()]
+    stmt = select(UserExpertise).where(UserExpertise.user_id == user_id)
+
+    results = (await session.execute(stmt)).scalars().all()
+
+    for i in results:
+        hierarchy[i.taxonomy_type][i.taxonomy_id] = i
+
+    return hierarchy
