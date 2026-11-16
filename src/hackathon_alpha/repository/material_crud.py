@@ -31,6 +31,11 @@ WHERE material_id = ANY(CAST(:ids AS text[]))
 ORDER BY material_id, fragment_order
 """
 
+q_access = """
+SELECT material_id, access_type FROM {table_name}
+WHERE material_id = ANY(CAST(:ids AS text[]))
+"""
+
 
 async def get_text_hashes_by_ids(session: AsyncSession, ids: list[str]) -> dict[str, str]:
     """Возвращает хеши найденных материалов по material_id; отсутствующие ID пропускаются."""
@@ -160,3 +165,16 @@ async def get_materials_by_ids(session: AsyncSession, ids: list[str]) -> dict[st
         model.material_id: Material.model_validate(model, from_attributes=True)
         for model in result.scalars().all()
     }
+
+
+async def get_material_access_types(
+    session: AsyncSession, material_ids: list[str]
+) -> dict[str, str]:
+    """Возвращает типы доступа найденных материалов по material_id."""
+    if not material_ids:
+        return {}
+
+    query = text(q_access.format(table_name=APP_SCHEMA_NAME + ".material_access"))
+    result = await session.execute(query, {"ids": material_ids})
+
+    return {row["material_id"]: row["access_type"] for row in result.mappings()}
