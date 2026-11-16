@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS reco.materials (
 
     embedding_text text,
     -- Set a fixed dimension once the embedding model is selected.
-    embedding vector,
+    embedding vector(1024),
     embedding_model text,
     preparation_version text,
     text_hash text,
@@ -39,7 +39,11 @@ CREATE TABLE IF NOT EXISTS reco.materials (
 CREATE INDEX IF NOT EXISTS materials_type_duration_idx
     ON reco.materials (source_type, duration_minutes);
 
- 
+CREATE INDEX IF NOT EXISTS material_embedding_idx
+ON reco.materials
+USING hnsw (embedding vector_cosine_ops);
+
+
 CREATE TABLE IF NOT EXISTS reco.material_fragments (
 
     material_id text NOT NULL
@@ -53,7 +57,7 @@ CREATE TABLE IF NOT EXISTS reco.material_fragments (
     text text NOT NULL
         CHECK (btrim(text) <> ''),
 
-    embedding vector,
+    embedding vector(1024),
     embedding_model text,
 
     preparation_version text NOT NULL,
@@ -69,6 +73,10 @@ CREATE TABLE IF NOT EXISTS reco.material_fragments (
 
 CREATE INDEX IF NOT EXISTS material_fragment_material_order_idx
     ON reco.material_fragments (material_id, fragment_order);
+
+CREATE INDEX IF NOT EXISTS material_fragment_embedding_idx
+ON reco.material_fragments
+USING hnsw (embedding vector_cosine_ops);
 
 CREATE TABLE IF NOT EXISTS reco.material_update_log(
     id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,

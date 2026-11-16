@@ -474,3 +474,11 @@ class MaterialFragment(DTO):
         if self.text.strip() == "":
             raise ValueError("text should not be empty")
         return self
+
+
+class SearchRequest(DTO):
+    query: str = Field(min_length=1)
+
+
+class UserRequest(DTO):
+    request: SearchRequest

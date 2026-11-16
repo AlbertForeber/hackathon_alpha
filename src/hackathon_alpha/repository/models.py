@@ -58,7 +58,7 @@ class MaterialModel(Base):
 
     embedding_text: Mapped[str | None]
     embedding: Mapped[list[float] | None] = mapped_column(
-        Vector()
+        Vector(1024)
     )  # VECTOR(n) - т.е. без фиксированной размерности
     embedding_model: Mapped[str | None]
     preparation_version: Mapped[str | None]
@@ -82,7 +82,7 @@ class MaterialFragmentModel(Base):
     )
 
     text: Mapped[str]
-    embedding: Mapped[list[float] | None] = mapped_column(Vector())
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1024))
     embedding_model: Mapped[str | None]
 
     preparation_version: Mapped[str | None]
